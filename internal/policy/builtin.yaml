@@ -1,0 +1,46 @@
+version: 1
+default_role: unrestricted
+
+roles:
+  readonly:
+    allow:
+      - ls
+      - wc
+      - head
+      - tail
+      - cat
+      - cut
+      - tr
+      - jq
+      - diff
+      - stat
+      - pwd
+      - cd
+      - echo
+      - printf
+      - test
+      - "true"
+      - date
+      - which
+      - basename
+      - dirname
+      - realpath
+      - od
+      - hexdump
+      - ps
+      - grep
+    rules:
+      git: read-only
+      sed: print-only
+      awk: no-exec-no-redirect
+      xargs: inner-command-checked
+      sort: no-output-file
+      uniq: stdin-only
+      yq: no-inplace
+      fd: no-exec
+      rg: no-preprocessor
+      file: no-compile
+  writer:
+    allow: ["*"]
+  unrestricted:
+    allow: ["*"]

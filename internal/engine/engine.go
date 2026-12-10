@@ -1,0 +1,237 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/semiherdogan/agent-guard/internal/rules"
+	"github.com/semiherdogan/agent-guard/internal/shell"
+)
+
+const (
+	gitCommand   = "git"
+	xargsCommand = "xargs"
+)
+
+// Decide returns the decision for command. cwd is carried for later slices and does not affect the result yet.
+func Decide(p *policy.Policy, agent, cwd, command string) Decision {
+	roleName := p.RoleFor(agent)
+	d := Decision{Agent: agent, Role: roleName, Cwd: cwd, Verdict: VerdictAllowed}
+	role := p.Roles[roleName]
+	if role == nil {
+		d.deny(Explanation{Subject: SubjectCommand, Source: command, Reason: fmt.Sprintf("role %q is not defined", roleName)})
+		return d
+	}
+	ev := &evaluator{policy: p, role: role}
+
+	analysis, err := shell.Analyze(command)
+	if err != nil {
+		if role.Unrestricted() {
+			d.add(Explanation{Subject: SubjectParse, Source: command, Verdict: VerdictAllowed, Layer: ev.wildcardLayer(), Matched: policy.Wildcard, Reason: "not analysed: " + err.Error()})
+			return d
+		}
+		d.deny(Explanation{Subject: SubjectParse, Source: command, Reason: reasonParse(err)})
+		return d
+	}
+
+	for _, cmd := range analysis.Commands {
+		d.add(ev.command(cmd))
+	}
+	if !role.Unrestricted() {
+		for _, cmd := range analysis.ShellPrefixes {
+			if name, ok := unsafeAssign(cmd.Assigns); ok {
+				d.deny(Explanation{Subject: SubjectCommand, Source: cmd.Source, Reason: reasonEnvPrefix(name)})
+			}
+		}
+		for _, f := range analysis.Findings {
+			d.deny(Explanation{Subject: Subject(f.Kind), Source: f.Source, Reason: reasonFinding(f.Kind)})
+		}
+	}
+	return d
+}
+
+func (d *Decision) add(x Explanation) {
+	if x.Verdict == VerdictDenied {
+		d.Verdict = VerdictDenied
+	}
+	d.Explanations = append(d.Explanations, x)
+}
+
+func (d *Decision) deny(x Explanation) {
+	x.Verdict = VerdictDenied
+	d.add(x)
+}
+
+type evaluator struct {
+	policy *policy.Policy
+	role   *policy.ResolvedRole
+}
+
+func (ev *evaluator) wildcardLayer() policy.Layer {
+	var layer policy.Layer
+	for _, e := range ev.role.Allow {
+		if e.IsWildcard() && e.Layer > layer {
+			layer = e.Layer
+		}
+	}
+	return layer
+}
+
+func (ev *evaluator) command(cmd shell.Command) Explanation {
+	denied := func(reason string) Explanation {
+		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictDenied, Reason: reason}
+	}
+
+	if entry, ok := ev.denyAlways(cmd.Words); ok {
+		return denied(reasonDenyAlways(entry))
+	}
+	if !ev.role.Unrestricted() && !cmd.Name().Literal {
+		return denied(reasonDynamicName(cmd.Name().Text))
+	}
+	if name, ok := unsafeAssign(cmd.Assigns); ok && !ev.role.Unrestricted() {
+		return denied(reasonEnvPrefix(name))
+	}
+
+	argv := cmd.Texts()
+	if winner, isDeny, found := ev.match(argv); found {
+		if isDeny {
+			return denied(reasonDenyEntry(winner))
+		}
+		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictAllowed, Layer: winner.Layer, Matched: winner.Text}
+	}
+
+	name := cmd.Name().Text
+	if ref, ok := ev.role.Rules[name]; ok {
+		fn, registered := rules.Lookup(ref.Name)
+		if !registered {
+			return denied(reasonUnknownRule(ref.Name))
+		}
+		ctx := rules.Context{DecideInner: ev.decideInner}
+		if allowed, reason := fn(cmd.Words[1:], ctx); !allowed {
+			return denied(reasonRule(name, reason))
+		}
+		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictAllowed, Layer: ref.Layer, Matched: name + ": " + ref.Name}
+	}
+	return denied(reasonNotAllowed(name))
+}
+
+func (ev *evaluator) decideInner(argv []shell.Word) (bool, string) {
+	texts := make([]string, len(argv))
+	for i, w := range argv {
+		texts[i] = w.Text
+	}
+	x := ev.command(shell.Command{Words: argv, Source: strings.Join(texts, " ")})
+	return x.Verdict == VerdictAllowed, x.Reason
+}
+
+// candidate is an allow or deny entry that matched a command.
+type candidate struct {
+	entry policy.Entry
+	deny  bool
+}
+
+// outranks orders candidates: higher layer, then deny over allow, then the more specific entry.
+func (c candidate) outranks(o candidate) bool {
+	if c.entry.Layer != o.entry.Layer {
+		return c.entry.Layer > o.entry.Layer
+	}
+	if c.deny != o.deny {
+		return c.deny
+	}
+	return specificity(c.entry) > specificity(o.entry)
+}
+
+func specificity(e policy.Entry) int {
+	if e.IsWildcard() {
+		return 0
+	}
+	return len(e.Tokens)
+}
+
+func (ev *evaluator) match(argv []string) (policy.Entry, bool, bool) {
+	normalized := normalizeGit(argv)
+	var best candidate
+	found := false
+	consider := func(c candidate) {
+		if !found || c.outranks(best) {
+			best, found = c, true
+		}
+	}
+	for _, e := range ev.role.Allow {
+		if e.Matches(argv) {
+			consider(candidate{entry: e})
+		}
+	}
+	for _, e := range ev.role.Deny {
+		if e.Matches(argv) || e.Matches(normalized) {
+			consider(candidate{entry: e, deny: true})
+		}
+	}
+	return best.entry, best.deny, found
+}
+
+// denyAlways checks the floor that applies to every role, including the command run by xargs.
+func (ev *evaluator) denyAlways(words []shell.Word) (policy.Entry, bool) {
+	if len(words) == 0 {
+		return policy.Entry{}, false
+	}
+	argv := make([]string, len(words))
+	for i, w := range words {
+		argv[i] = w.Text
+	}
+	normalized := normalizeGit(argv)
+	for _, e := range ev.policy.DenyAlways {
+		if e.Matches(argv) || e.Matches(normalized) {
+			return e, true
+		}
+	}
+	if argv[0] == xargsCommand {
+		if inner, _ := rules.XargsInner(words[1:], false); len(inner) > 0 {
+			return ev.denyAlways(inner)
+		}
+	}
+	return policy.Entry{}, false
+}
+
+// Prefix variables that only affect locale, time zone and terminal output.
+var safeEnvNames = []string{"LANG", "LANGUAGE", "TZ", "NO_COLOR", "TERM", "COLUMNS", "LINES"}
+
+const safeEnvNamePrefix = "LC_"
+
+// unsafeAssign returns the first prefix variable outside the safe set.
+func unsafeAssign(names []string) (string, bool) {
+	for _, name := range names {
+		if !slices.Contains(safeEnvNames, name) && !strings.HasPrefix(name, safeEnvNamePrefix) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// Git global options that take the next word as their value when written without `=`.
+var gitSeparateValueOptions = map[string]bool{
+	"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true,
+	"--super-prefix": true, "--config-env": true, "--attr-source": true,
+}
+
+const gitOptionPrefix = "-"
+
+// normalizeGit drops git global options before the subcommand so `git -C x push` matches `git push`.
+func normalizeGit(argv []string) []string {
+	if len(argv) == 0 || argv[0] != gitCommand {
+		return argv
+	}
+	i := 1
+	for i < len(argv) && strings.HasPrefix(argv[i], gitOptionPrefix) {
+		if gitSeparateValueOptions[argv[i]] {
+			i++
+		}
+		i++
+	}
+	if i >= len(argv) {
+		return []string{gitCommand}
+	}
+	return append([]string{gitCommand}, argv[i:]...)
+}

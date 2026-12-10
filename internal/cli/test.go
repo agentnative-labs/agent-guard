@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/semiherdogan/agent-guard/internal/engine"
+	"github.com/semiherdogan/agent-guard/internal/policy"
+)
+
+const (
+	expectAllow     = "allow"
+	expectDeny      = "deny"
+	casesFileName   = "policy-tests.yaml"
+	maxArgsForTests = 1
+)
+
+type caseFile struct {
+	Cases []testCase `yaml:"cases"`
+}
+
+type testCase struct {
+	Command string `yaml:"command"`
+	Agent   string `yaml:"agent"`
+	Cwd     string `yaml:"cwd"`
+	Expect  string `yaml:"expect"`
+}
+
+func runTest(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(cmdTest, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return ExitError
+	}
+	if fs.NArg() > maxArgsForTests {
+		printf(stderr, "test: expected at most one FILE\n\n%s", usage)
+		return ExitError
+	}
+
+	globalPath, err := policy.GlobalPath()
+	if err != nil {
+		printf(stderr, "test: %v\n", err)
+		return ExitError
+	}
+	path := filepath.Join(filepath.Dir(globalPath), casesFileName)
+	if fs.NArg() == maxArgsForTests {
+		path = fs.Arg(0)
+	}
+
+	cases, err := loadCases(path)
+	if err != nil {
+		printf(stderr, "test: %v\n", err)
+		return ExitError
+	}
+	p, err := policy.LoadFrom(globalPath)
+	if err != nil {
+		printf(stderr, "policy error: %v\n", err)
+		return ExitError
+	}
+
+	failed := 0
+	for _, c := range cases {
+		d := engine.Decide(p, c.Agent, c.Cwd, c.Command)
+		if verdictName(d.Verdict) == c.Expect {
+			continue
+		}
+		failed++
+		printf(stdout, "FAIL command %q agent %q: expected %s, got %s\n", c.Command, c.Agent, c.Expect, verdictName(d.Verdict))
+		for _, x := range d.Explanations {
+			printf(stdout, "  %s\n", x.Line(d.Role))
+		}
+	}
+	printf(stdout, "%d cases, %d passed, %d failed\n", len(cases), len(cases)-failed, failed)
+	if failed > 0 {
+		return ExitFailed
+	}
+	return ExitOK
+}
+
+func verdictName(v engine.Verdict) string {
+	if v == engine.VerdictAllowed {
+		return expectAllow
+	}
+	return expectDeny
+}
+
+func loadCases(path string) ([]testCase, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f caseFile
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for i, c := range f.Cases {
+		if c.Command == "" {
+			return nil, fmt.Errorf("%s: case %d has no command", path, i+1)
+		}
+		if c.Expect != expectAllow && c.Expect != expectDeny {
+			return nil, fmt.Errorf("%s: case %d (%q) has expect %q, want %s or %s", path, i+1, c.Command, c.Expect, expectAllow, expectDeny)
+		}
+	}
+	return f.Cases, nil
+}

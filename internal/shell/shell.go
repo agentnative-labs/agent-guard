@@ -1,0 +1,323 @@
+// Package shell parses a command string and reports the simple commands it runs
+// plus the constructs that cannot be analysed statically.
+package shell
+
+import (
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+type FindingKind string
+
+const (
+	KindSubstitution FindingKind = "substitution"
+	KindRedirect     FindingKind = "redirect"
+	KindFunction     FindingKind = "function definition"
+	KindPayloadDepth FindingKind = "payload nesting"
+	// The parser keeps an extended glob body as raw text, so a substitution inside it is not visible.
+	KindExtGlob FindingKind = "extended glob"
+	// Bash evaluates array subscripts inside these, so a variable value can run a command.
+	KindArithmetic FindingKind = "arithmetic or test construct"
+)
+
+// MaxPayloadDepth bounds nested `bash -c` re-parsing.
+const MaxPayloadDepth = 4
+
+const (
+	shellBash = "bash"
+	shellSh   = "sh"
+
+	payloadFlag     = "-c"
+	payloadArgCount = 3
+	devNull         = "/dev/null"
+	closeDescriptor = "-"
+	globChars       = "*?["
+	backslash       = '\\'
+)
+
+// Payloads are parsed as bash, so only shells with bash-compatible syntax are re-parsed.
+var payloadShells = map[string]bool{shellBash: true, shellSh: true}
+
+// doubleQuoteEscapes are the characters a backslash escapes inside double quotes.
+const doubleQuoteEscapes = "$`\"\\\n"
+
+type Word struct {
+	Text string
+	// Literal is true when the word is made of plain text and quotes only, so Text is what the shell passes.
+	Literal      bool
+	UnquotedGlob bool
+}
+
+type Command struct {
+	Words []Word
+	// Assigns names the variables of a leading assignment prefix such as `A=1 cmd`.
+	Assigns []string
+	Source  string
+}
+
+func (c Command) Name() Word { return c.Words[0] }
+
+func (c Command) Texts() []string {
+	texts := make([]string, len(c.Words))
+	for i, w := range c.Words {
+		texts[i] = w.Text
+	}
+	return texts
+}
+
+type Finding struct {
+	Kind   FindingKind
+	Source string
+}
+
+type Analysis struct {
+	Commands []Command
+	// ShellPrefixes are `bash -c` style commands with an assignment prefix whose payload was analysed in
+	// their place; only their Assigns still need a check.
+	ShellPrefixes []Command
+	Findings      []Finding
+}
+
+// Analyze returns commands and findings in source order. A parse error is returned as is.
+func Analyze(src string) (Analysis, error) {
+	var out Analysis
+	err := analyze(src, 0, &out)
+	return out, err
+}
+
+func analyze(src string, depth int, out *Analysis) error {
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	file, err := parser.Parse(strings.NewReader(src), "")
+	if err != nil {
+		return err
+	}
+	w := &walker{src: src, depth: depth, out: out}
+	syntax.Walk(file, w.visit)
+	return w.err
+}
+
+type walker struct {
+	src   string
+	depth int
+	out   *Analysis
+	err   error
+}
+
+func (w *walker) visit(node syntax.Node) bool {
+	if w.err != nil {
+		return false
+	}
+	switch n := node.(type) {
+	case *syntax.CallExpr:
+		w.call(n)
+	case *syntax.DeclClause:
+		w.decl(n)
+	case *syntax.CmdSubst, *syntax.ProcSubst:
+		w.finding(KindSubstitution, node)
+	case *syntax.FuncDecl:
+		w.finding(KindFunction, node)
+	case *syntax.ExtGlob:
+		w.finding(KindExtGlob, node)
+	case *syntax.ArithmCmd, *syntax.LetClause, *syntax.TestClause, *syntax.ArithmExp:
+		w.finding(KindArithmetic, node)
+	case *syntax.Redirect:
+		w.redirect(n)
+	}
+	return true
+}
+
+func (w *walker) finding(kind FindingKind, node syntax.Node) {
+	w.out.Findings = append(w.out.Findings, Finding{Kind: kind, Source: w.slice(node.Pos(), node.End())})
+}
+
+func (w *walker) slice(from, to syntax.Pos) string {
+	start, end := int(from.Offset()), int(to.Offset())
+	if start < 0 || start > end || end > len(w.src) {
+		return ""
+	}
+	return w.src[start:end]
+}
+
+func (w *walker) call(n *syntax.CallExpr) {
+	if len(n.Args) == 0 {
+		return
+	}
+	words := make([]Word, len(n.Args))
+	for i, arg := range n.Args {
+		words[i] = w.word(arg)
+	}
+	source := w.slice(n.Args[0].Pos(), n.End())
+	assigns := assignNames(n.Assigns)
+	if payload, ok := shellPayload(words); ok {
+		if len(assigns) > 0 {
+			w.out.ShellPrefixes = append(w.out.ShellPrefixes, Command{Words: words, Assigns: assigns, Source: w.slice(n.Pos(), n.End())})
+		}
+		w.nested(payload, source)
+		return
+	}
+	w.out.Commands = append(w.out.Commands, Command{Words: words, Assigns: assigns, Source: source})
+}
+
+func assignNames(assigns []*syntax.Assign) []string {
+	if len(assigns) == 0 {
+		return nil
+	}
+	names := make([]string, len(assigns))
+	for i, a := range assigns {
+		if a.Name != nil {
+			names[i] = a.Name.Value
+		}
+	}
+	return names
+}
+
+func (w *walker) decl(n *syntax.DeclClause) {
+	words := []Word{{Text: n.Variant.Value, Literal: true}}
+	for _, arg := range n.Args {
+		word := Word{Text: w.slice(arg.Pos(), arg.End()), Literal: arg.Array == nil}
+		if arg.Value != nil {
+			word.Literal = word.Literal && w.word(arg.Value).Literal
+		}
+		words = append(words, word)
+	}
+	w.out.Commands = append(w.out.Commands, Command{Words: words, Source: w.slice(n.Pos(), n.End())})
+}
+
+func (w *walker) nested(payload, source string) {
+	if w.depth+1 > MaxPayloadDepth {
+		w.out.Findings = append(w.out.Findings, Finding{Kind: KindPayloadDepth, Source: source})
+		return
+	}
+	w.err = analyze(payload, w.depth+1, w.out)
+}
+
+func shellPayload(words []Word) (string, bool) {
+	if len(words) != payloadArgCount {
+		return "", false
+	}
+	name, flag, payload := words[0], words[1], words[2]
+	if !name.Literal || !payloadShells[name.Text] || !flag.Literal || flag.Text != payloadFlag || !payload.Literal {
+		return "", false
+	}
+	return payload.Text, true
+}
+
+func (w *walker) redirect(r *syntax.Redirect) {
+	if redirectAllowed(w, r) {
+		return
+	}
+	end := r.End()
+	if r.Word != nil {
+		end = r.Word.End()
+	}
+	w.out.Findings = append(w.out.Findings, Finding{Kind: KindRedirect, Source: w.slice(r.Pos(), end)})
+}
+
+func redirectAllowed(w *walker, r *syntax.Redirect) bool {
+	switch r.Op {
+	case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return true
+	case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.AppClob,
+		syntax.RdrAll, syntax.AppAll, syntax.RdrAllClob, syntax.AppAllClob:
+		target := w.word(r.Word)
+		return target.Literal && target.Text == devNull
+	case syntax.DplIn, syntax.DplOut:
+		target := w.word(r.Word)
+		return target.Literal && (target.Text == closeDescriptor || isDigits(target.Text))
+	default:
+		return false
+	}
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *walker) word(word *syntax.Word) Word {
+	var text strings.Builder
+	literal, glob := !hasBraceExpansion(word), false
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			value, hasGlob := unescapeUnquoted(p.Value)
+			text.WriteString(value)
+			glob = glob || hasGlob
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				literal = false
+			}
+			text.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			literal = literal && !p.Dollar && w.doubleQuoted(p, &text)
+		default:
+			literal = false
+		}
+	}
+	if !literal {
+		return Word{Text: w.slice(word.Pos(), word.End()), UnquotedGlob: glob}
+	}
+	return Word{Text: text.String(), Literal: true, UnquotedGlob: glob}
+}
+
+// hasBraceExpansion reports an unquoted `{a,b}` or `{1..3}`; it splits a copy so the walked tree is unchanged.
+func hasBraceExpansion(word *syntax.Word) bool {
+	probe := syntax.Word{Parts: word.Parts}
+	return syntax.SplitBraces(&probe)
+}
+
+func (w *walker) doubleQuoted(q *syntax.DblQuoted, text *strings.Builder) bool {
+	for _, part := range q.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			return false
+		}
+		text.WriteString(unescapeDouble(lit.Value))
+	}
+	return true
+}
+
+func unescapeUnquoted(s string) (string, bool) {
+	var b strings.Builder
+	glob := false
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+		if c == backslash && i+1 < len(runes) {
+			i++
+			b.WriteRune(runes[i])
+			continue
+		}
+		if strings.ContainsRune(globChars, c) {
+			glob = true
+		}
+		b.WriteRune(c)
+	}
+	return b.String(), glob
+}
+
+func unescapeDouble(s string) string {
+	var b strings.Builder
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+		if c == backslash && i+1 < len(runes) && strings.ContainsRune(doubleQuoteEscapes, runes[i+1]) {
+			i++
+			if runes[i] == '\n' {
+				continue
+			}
+			b.WriteRune(runes[i])
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}

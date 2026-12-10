@@ -1,0 +1,285 @@
+package engine_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/semiherdogan/agent-guard/internal/engine"
+	"github.com/semiherdogan/agent-guard/internal/policy"
+)
+
+func globalPolicy(t *testing.T, src string) *policy.Policy {
+	t.Helper()
+	f, err := policy.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mergeWith(t, f)
+}
+
+const (
+	agentReadonly = "explorer"
+	agentWriter   = "implementer"
+	baseAgents    = "version: 1\nagents:\n  explorer: readonly\n  implementer: writer\n"
+)
+
+func decide(p *policy.Policy, agent, command string) engine.Decision {
+	return engine.Decide(p, agent, "/tmp", command)
+}
+
+func TestPrecedence(t *testing.T) {
+	tests := []struct {
+		name    string
+		policy  string
+		agent   string
+		command string
+		want    engine.Verdict
+		layer   policy.Layer
+	}{
+		{
+			"global deny beats built-in allow",
+			baseAgents + "roles:\n  readonly:\n    deny: [cat]\n",
+			agentReadonly, "cat f", engine.VerdictDenied, 0,
+		},
+		{
+			"global allow beats built-in rule",
+			baseAgents + "roles:\n  readonly:\n    allow: [\"git stash\"]\n",
+			agentReadonly, "git stash", engine.VerdictAllowed, policy.LayerGlobal,
+		},
+		{
+			"rule still applies without the exception",
+			baseAgents + "roles:\n  readonly:\n    allow: [\"git stash\"]\n",
+			agentReadonly, "git commit -m x", engine.VerdictDenied, 0,
+		},
+		{
+			"same layer deny beats allow",
+			baseAgents + "roles:\n  readonly:\n    allow: [\"git stash\"]\n    deny: [\"git stash\"]\n",
+			agentReadonly, "git stash", engine.VerdictDenied, 0,
+		},
+		{
+			"specific deny beats wildcard allow in the same layer",
+			baseAgents + "roles:\n  writer:\n    deny: [rm]\n",
+			agentWriter, "rm x", engine.VerdictDenied, 0,
+		},
+		{
+			"global wildcard allow makes a restricted role unrestricted",
+			baseAgents + "roles:\n  readonly:\n    allow: [\"*\"]\n",
+			agentReadonly, "npm test", engine.VerdictAllowed, policy.LayerGlobal,
+		},
+		{
+			"deny entry matches git with global options",
+			baseAgents + "roles:\n  writer:\n    deny: [\"git reset\"]\n",
+			agentWriter, "git -C x reset --hard", engine.VerdictDenied, 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := decide(globalPolicy(t, tt.policy), tt.agent, tt.command)
+			if d.Verdict != tt.want {
+				t.Fatalf("got %s, want %s: %+v", d.Verdict, tt.want, d.Explanations)
+			}
+			if tt.want == engine.VerdictAllowed && d.Explanations[0].Layer != tt.layer {
+				t.Errorf("layer = %s, want %s", d.Explanations[0].Layer, tt.layer)
+			}
+		})
+	}
+}
+
+func TestDenyAlways(t *testing.T) {
+	p := globalPolicy(t, baseAgents+"deny_always: [\"git push\", \"git reset --hard\"]\n")
+	for _, agent := range []string{agentWriter, agentReadonly, "", "stranger"} {
+		for _, command := range []string{
+			"git push",
+			"git push origin main",
+			"git -C x push",
+			"git --no-pager push",
+			"git -c user.name=x push",
+			"git --git-dir=.git push",
+			"git --git-dir .git --work-tree . push",
+			"git --namespace=n push",
+			"git reset --hard HEAD",
+			"echo x && git push",
+			"bash -c 'ls; git push'",
+			"xargs git push",
+			"xargs -n 1 git -C x push",
+			"xargs -p git push",
+			"echo a | xargs xargs git push",
+		} {
+			d := decide(p, agent, command)
+			if d.Verdict != engine.VerdictDenied {
+				t.Errorf("agent %q %q must be denied by deny_always", agent, command)
+			}
+		}
+	}
+	for _, command := range []string{"git pushx", "git status", "git reset --soft HEAD"} {
+		if d := decide(p, agentWriter, command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("%q must stay allowed: %+v", command, d.Explanations)
+		}
+	}
+	d := decide(p, "", "git -C x push")
+	if !strings.Contains(d.Explanations[0].Reason, "deny_always") {
+		t.Errorf("reason = %q", d.Explanations[0].Reason)
+	}
+}
+
+func TestDenyAlwaysGitGlobalOptionsAndXargs(t *testing.T) {
+	p := globalPolicy(t, baseAgents+"deny_always: [\"git push\"]\n")
+	for _, command := range []string{
+		"git -P push",
+		"git --bare push",
+		"git --no-optional-locks push",
+		"git --exec-path=/x push",
+		"git --exec-path push",
+		"git --config-env=k=v push",
+		"git --config-env k=v push",
+		"git --super-prefix p push",
+		"git --attr-source HEAD push",
+		"git --namespace n -P --bare push",
+		"xargs -a list git push",
+		"xargs -E END git push",
+		"xargs --max-args 1 git push",
+		"xargs --max-args=1 git push",
+		"xargs --arg-file list git push",
+		"xargs --delimiter , git push",
+		"xargs --eof=END git push",
+		"xargs --replace git push",
+	} {
+		d := decide(p, "", command)
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(d.Explanations[0].Reason, "deny_always") {
+			t.Errorf("unrestricted %q must be denied by deny_always: %+v", command, d.Explanations)
+		}
+	}
+	for _, command := range []string{"git -P log", "git --bare status", "xargs -a list git status"} {
+		if d := decide(p, "", command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("%q must stay allowed: %+v", command, d.Explanations)
+		}
+	}
+}
+
+func TestEnvironmentPrefix(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	for _, command := range []string{
+		"GIT_EXTERNAL_DIFF='cmd' git diff",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=cmd git status",
+		"RIPGREP_CONFIG_PATH=f rg x",
+		"BASH_ENV=/dev/stdin bash -c ls",
+		"LC_ALL=C PAGER=x git log",
+		"LC_ALL=C BASH_ENV=x sh -c 'ls'",
+	} {
+		d := decide(p, agentReadonly, command)
+		var reasons []string
+		for _, x := range d.Explanations {
+			reasons = append(reasons, x.Reason)
+		}
+		all := strings.Join(reasons, "\n")
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(all, "environment prefixes can change what a command executes") {
+			t.Errorf("readonly %q: verdict %s reasons %q", command, d.Verdict, all)
+		}
+		if d := decide(p, agentWriter, command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("writer %q must stay allowed: %+v", command, d.Explanations)
+		}
+	}
+	for _, command := range []string{"LC_ALL=C sort f", "TZ=UTC date", "LANG=C LANGUAGE=en NO_COLOR=1 TERM=dumb COLUMNS=80 LINES=24 ls", "LC_ALL=C bash -c 'ls'", "x=1"} {
+		if d := decide(p, agentReadonly, command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("readonly %q must stay allowed: %+v", command, d.Explanations)
+		}
+	}
+}
+
+func TestFindingsAndRoleRestriction(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	tests := []struct {
+		command    string
+		restricted engine.Verdict
+		writer     engine.Verdict
+	}{
+		{"echo $(id)", engine.VerdictDenied, engine.VerdictAllowed},
+		{"echo hi > out", engine.VerdictDenied, engine.VerdictAllowed},
+		{"f() { :; }", engine.VerdictDenied, engine.VerdictAllowed},
+		{"$CMD x", engine.VerdictDenied, engine.VerdictAllowed},
+		{"ls *($(touch /tmp/x))", engine.VerdictDenied, engine.VerdictAllowed},
+		{"(( x ))", engine.VerdictDenied, engine.VerdictAllowed},
+		{"[[ $x -eq 0 ]]", engine.VerdictDenied, engine.VerdictAllowed},
+		{"zsh -c 'ls'", engine.VerdictDenied, engine.VerdictAllowed},
+		{"sort {-o,/tmp/x} f", engine.VerdictDenied, engine.VerdictAllowed},
+		{"echo 'open", engine.VerdictDenied, engine.VerdictAllowed},
+		{"ls", engine.VerdictAllowed, engine.VerdictAllowed},
+	}
+	for _, tt := range tests {
+		if got := decide(p, agentReadonly, tt.command).Verdict; got != tt.restricted {
+			t.Errorf("readonly %q = %s", tt.command, got)
+		}
+		if got := decide(p, agentWriter, tt.command).Verdict; got != tt.writer {
+			t.Errorf("writer %q = %s", tt.command, got)
+		}
+	}
+}
+
+func TestDenyReasonsAreActionable(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	tests := []struct {
+		command string
+		want    string
+	}{
+		{"echo $(id)", "command or process substitution"},
+		{"cat <(ls)", "command or process substitution"},
+		{"echo hi > out.txt", "output redirection to a file"},
+		{"npm test", "not in this role's allowlist"},
+		{"rg -n \"a|^\\| *`?auth\" f", "could not be parsed"},
+		{"git stash", "git"},
+		{"ls *($(touch /tmp/x))", "extended glob"},
+		{"(( x ))", "arithmetic and test constructs"},
+		{"PAGER=x git log", "PAGER"},
+	}
+	for _, tt := range tests {
+		d := decide(p, agentReadonly, tt.command)
+		var reasons []string
+		for _, x := range d.Explanations {
+			reasons = append(reasons, x.Reason)
+		}
+		all := strings.Join(reasons, "\n")
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(all, tt.want) {
+			t.Errorf("%q: verdict %s reasons %q, want %q", tt.command, d.Verdict, all, tt.want)
+		}
+		if !strings.Contains(all, "writer agent") && !strings.Contains(all, "fix the shell syntax") {
+			t.Errorf("%q: reason does not say what to do instead: %q", tt.command, all)
+		}
+	}
+}
+
+func TestExplanationLines(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	allowed := decide(p, agentReadonly, "ls -la").Explanations[0].Line("readonly")
+	if allowed != `allowed: built-in, role readonly, rule "ls"` {
+		t.Errorf("allowed line = %s", allowed)
+	}
+	denied := decide(p, agentReadonly, "git stash").Explanations[0].Line("readonly")
+	if !strings.HasPrefix(denied, `denied: role readonly, command "git stash": `) {
+		t.Errorf("denied line = %s", denied)
+	}
+}
+
+func TestAgentToRoleAndCwd(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	d := engine.Decide(p, agentReadonly, "/some/dir", "ls")
+	if d.Role != "readonly" || d.Agent != agentReadonly || d.Cwd != "/some/dir" {
+		t.Errorf("decision = %+v", d)
+	}
+	if d := decide(p, "", "rm x"); d.Role != "unrestricted" || d.Verdict != engine.VerdictAllowed {
+		t.Errorf("empty agent must use the default role: %+v", d)
+	}
+}
+
+func TestUnrestrictedParseErrorAllowed(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	if d := decide(p, "", "echo 'open"); d.Verdict != engine.VerdictAllowed {
+		t.Errorf("unrestricted role must allow a parse error: %+v", d)
+	}
+}
+
+func TestEmptyCommand(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	if d := decide(p, agentReadonly, ""); d.Verdict != engine.VerdictAllowed || len(d.Explanations) != 0 {
+		t.Errorf("%+v", d)
+	}
+}

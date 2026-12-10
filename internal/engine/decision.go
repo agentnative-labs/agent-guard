@@ -1,0 +1,61 @@
+// Package engine decides whether a shell command may run for an agent under a policy.
+package engine
+
+import (
+	"fmt"
+
+	"github.com/semiherdogan/agent-guard/internal/policy"
+)
+
+type Verdict int
+
+const (
+	VerdictAllowed Verdict = iota + 1
+	VerdictDenied
+)
+
+func (v Verdict) String() string {
+	if v == VerdictAllowed {
+		return "allowed"
+	}
+	return "denied"
+}
+
+// Subject names what an Explanation is about.
+type Subject string
+
+const (
+	SubjectCommand Subject = "command"
+	SubjectParse   Subject = "parse error"
+)
+
+// Explanation is the decision for one simple command, unanalysable construct or the whole input.
+type Explanation struct {
+	Subject Subject
+	Source  string
+	Verdict Verdict
+	// Layer and Matched identify the allow entry or rule that allowed it; Reason explains a deny.
+	Layer   policy.Layer
+	Matched string
+	Reason  string
+}
+
+type Decision struct {
+	Verdict      Verdict
+	Agent        string
+	Role         string
+	Cwd          string
+	Explanations []Explanation
+}
+
+// Line renders one explanation for the role it was decided under.
+func (x Explanation) Line(role string) string {
+	if x.Verdict == VerdictAllowed {
+		line := fmt.Sprintf("%s: %s, role %s, rule %q", x.Verdict, x.Layer, role, x.Matched)
+		if x.Reason != "" {
+			line += " (" + x.Reason + ")"
+		}
+		return line
+	}
+	return fmt.Sprintf("%s: role %s, %s %q: %s", x.Verdict, role, x.Subject, x.Source, x.Reason)
+}

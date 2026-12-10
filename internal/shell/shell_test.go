@@ -1,0 +1,192 @@
+package shell_test
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/semiherdogan/agent-guard/internal/shell"
+)
+
+func names(a shell.Analysis) [][]string {
+	var out [][]string
+	for _, c := range a.Commands {
+		out = append(out, c.Texts())
+	}
+	return out
+}
+
+func kinds(a shell.Analysis) []shell.FindingKind {
+	var out []shell.FindingKind
+	for _, f := range a.Findings {
+		out = append(out, f.Kind)
+	}
+	return out
+}
+
+func TestAnalyzeCommandsAndFindings(t *testing.T) {
+	tests := []struct {
+		name     string
+		src      string
+		commands [][]string
+		findings []shell.FindingKind
+	}{
+		{"pipeline", "a x | b y", [][]string{{"a", "x"}, {"b", "y"}}, nil},
+		{"and or list", "a && b || c; d", [][]string{{"a"}, {"b"}, {"c"}, {"d"}}, nil},
+		{"background and newline", "a & b\nc", [][]string{{"a"}, {"b"}, {"c"}}, nil},
+		{"subshell and block", "(a; b) && { c; }", [][]string{{"a"}, {"b"}, {"c"}}, nil},
+		{"control flow", "if a; then b; fi; for i in 1 2; do c; done; while d; do e; done", [][]string{{"a"}, {"b"}, {"c"}, {"d"}, {"e"}}, nil},
+		{"negation and time", "! a; time b", [][]string{{"a"}, {"b"}}, nil},
+		{"assignment only", "A=1 B=2", nil, nil},
+		{"leading assignment dropped", "A=1 cmd arg", [][]string{{"cmd", "arg"}}, nil},
+		{"command substitution", "echo $(rm x)", [][]string{{"echo", "$(rm x)"}, {"rm", "x"}}, []shell.FindingKind{shell.KindSubstitution}},
+		{"backticks", "echo `rm x`", [][]string{{"echo", "`rm x`"}, {"rm", "x"}}, []shell.FindingKind{shell.KindSubstitution}},
+		{"substitution in double quotes", `echo "$(rm x)"`, [][]string{{"echo", `"$(rm x)"`}, {"rm", "x"}}, []shell.FindingKind{shell.KindSubstitution}},
+		{"process substitution", "cat <(rm x)", [][]string{{"cat", "<(rm x)"}, {"rm", "x"}}, []shell.FindingKind{shell.KindSubstitution}},
+		{"heredoc", "cat <<EOF\nhello\nEOF", [][]string{{"cat"}}, nil},
+		{"heredoc with substitution", "cat <<EOF\n$(rm x)\nEOF", [][]string{{"cat"}, {"rm", "x"}}, []shell.FindingKind{shell.KindSubstitution}},
+		{"here string", "cat <<< hi", [][]string{{"cat"}}, nil},
+		{"input redirect", "cat < f", [][]string{{"cat"}}, nil},
+		{"output to dev null", "a > /dev/null", [][]string{{"a"}}, nil},
+		{"append to dev null", "a >> /dev/null", [][]string{{"a"}}, nil},
+		{"and-output to dev null", "a &> /dev/null; b &>> /dev/null", [][]string{{"a"}, {"b"}}, nil},
+		{"clobber to dev null", "a >| /dev/null", [][]string{{"a"}}, nil},
+		{"output to file", "a > out", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"append to file", "a >> out", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"clobber to file", "a >| out", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"and-output to file", "a &> out", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"and-append to file", "a &>> out", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"output to variable", "a > $F", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"descriptor dup", "a 2>&1 >&2 <&0 >&-", [][]string{{"a"}}, nil},
+		{"descriptor dup to file", "a >&out", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"read write", "a <> f", [][]string{{"a"}}, []shell.FindingKind{shell.KindRedirect}},
+		{"function definition", "f() { rm x; }", [][]string{{"rm", "x"}}, []shell.FindingKind{shell.KindFunction}},
+		{"declare clause", "export A=1 B", [][]string{{"export", "A=1", "B"}}, nil},
+		{"test and arithmetic", "[[ -f x ]]; (( 1 + 1 ))", nil, []shell.FindingKind{shell.KindArithmetic, shell.KindArithmetic}},
+		{"let clause", "let x", nil, []shell.FindingKind{shell.KindArithmetic}},
+		{"arithmetic expansion", "echo $((x))", [][]string{{"echo", "$((x))"}}, []shell.FindingKind{shell.KindArithmetic}},
+		{"extended glob with substitution", "ls *($(touch /tmp/x))", [][]string{{"ls", "*($(touch /tmp/x))"}}, []shell.FindingKind{shell.KindExtGlob}},
+		{"extended glob with backticks", "echo ?(`touch /tmp/x`)", [][]string{{"echo", "?(`touch /tmp/x`)"}}, []shell.FindingKind{shell.KindExtGlob}},
+		{"extended glob operators", "ls @(a) +(b) !(c)", [][]string{{"ls", "@(a)", "+(b)", "!(c)"}}, []shell.FindingKind{shell.KindExtGlob, shell.KindExtGlob, shell.KindExtGlob}},
+		{"bash -c payload", "bash -c 'ls; rm x'", [][]string{{"ls"}, {"rm", "x"}}, nil},
+		{"sh -c payload with finding", `sh -c 'echo $(id)'`, [][]string{{"echo", "$(id)"}, {"id"}}, []shell.FindingKind{shell.KindSubstitution}},
+		{"nested payload", `bash -c "sh -c 'rm x'"`, [][]string{{"rm", "x"}}, nil},
+		{"zsh payload stays", "zsh -c 'ls'", [][]string{{"zsh", "-c", "ls"}}, nil},
+		{"payload with extra args stays", "bash -c 'ls' arg", [][]string{{"bash", "-c", "ls", "arg"}}, nil},
+		{"payload with other flag stays", "bash -lc 'ls'", [][]string{{"bash", "-lc", "ls"}}, nil},
+		{"non literal payload stays", `bash -c "$X"`, [][]string{{"bash", "-c", `"$X"`}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := shell.Analyze(tt.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(names(got), tt.commands) {
+				t.Errorf("commands = %v, want %v", names(got), tt.commands)
+			}
+			if !reflect.DeepEqual(kinds(got), tt.findings) {
+				t.Errorf("findings = %v, want %v", kinds(got), tt.findings)
+			}
+		})
+	}
+}
+
+func TestAnalyzePayloadDepthLimit(t *testing.T) {
+	src := "ls"
+	for i := 0; i <= shell.MaxPayloadDepth; i++ {
+		src = "bash -c '" + escapeSingle(src) + "'"
+	}
+	got, err := shell.Analyze(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(kinds(got), []shell.FindingKind{shell.KindPayloadDepth}) {
+		t.Errorf("findings = %v", kinds(got))
+	}
+}
+
+func escapeSingle(s string) string {
+	out := ""
+	for _, r := range s {
+		if r == '\'' {
+			out += `'\''`
+			continue
+		}
+		out += string(r)
+	}
+	return out
+}
+
+func TestAssignmentPrefixes(t *testing.T) {
+	tests := []struct {
+		src      string
+		assigns  []string
+		prefixes []string
+	}{
+		{"cmd x", nil, nil},
+		{"A=1 B+=2 cmd x", []string{"A", "B"}, nil},
+		{"BASH_ENV=/dev/stdin bash -c ls", nil, []string{"BASH_ENV"}},
+	}
+	for _, tt := range tests {
+		got, err := shell.Analyze(tt.src)
+		if err != nil || len(got.Commands) != 1 {
+			t.Fatalf("%q: err=%v commands=%v", tt.src, err, got.Commands)
+		}
+		var prefixes []string
+		for _, c := range got.ShellPrefixes {
+			prefixes = append(prefixes, c.Assigns...)
+		}
+		assigns := got.Commands[0].Assigns
+		if !reflect.DeepEqual(assigns, tt.assigns) || !reflect.DeepEqual(prefixes, tt.prefixes) {
+			t.Errorf("%q: assigns %v prefixes %v, want %v %v", tt.src, assigns, prefixes, tt.assigns, tt.prefixes)
+		}
+	}
+}
+
+func TestAnalyzeParseError(t *testing.T) {
+	for _, src := range []string{"echo 'open", "if x", "bash -c 'echo \"open'"} {
+		if _, err := shell.Analyze(src); err == nil {
+			t.Errorf("%q: expected a parse error", src)
+		}
+	}
+}
+
+func TestWordFlags(t *testing.T) {
+	tests := []struct {
+		src     string
+		text    string
+		literal bool
+		glob    bool
+	}{
+		{"x plain", "plain", true, false},
+		{"x 'single *'", "single *", true, false},
+		{`x "double *"`, "double *", true, false},
+		{`x "a\"b"`, `a"b`, true, false},
+		{"x *.go", "*.go", true, true},
+		{"x f?", "f?", true, true},
+		{"x [ab]", "[ab]", true, true},
+		{`x \*`, "*", true, false},
+		{`x "$HOME"`, `"$HOME"`, false, false},
+		{"x $HOME", "$HOME", false, false},
+		{"x $((1+2))", "$((1+2))", false, false},
+		{"x a'b'\"c\"", "abc", true, false},
+		{"x {a,b}", "{a,b}", false, false},
+		{"x {-o,/tmp/x}", "{-o,/tmp/x}", false, false},
+		{"x pre{1..3}", "pre{1..3}", false, false},
+		{"x '{a,b}'", "{a,b}", true, false},
+		{`x "{a,b}"`, "{a,b}", true, false},
+		{`x \{a,b\}`, "{a,b}", true, false},
+		{"x {}", "{}", true, false},
+		{"x {a}", "{a}", true, false},
+	}
+	for _, tt := range tests {
+		got, err := shell.Analyze(tt.src)
+		if err != nil || len(got.Commands) != 1 {
+			t.Fatalf("%q: err=%v commands=%v", tt.src, err, got.Commands)
+		}
+		w := got.Commands[0].Words[1]
+		if w.Text != tt.text || w.Literal != tt.literal || w.UnquotedGlob != tt.glob {
+			t.Errorf("%q: got %+v, want text=%q literal=%v glob=%v", tt.src, w, tt.text, tt.literal, tt.glob)
+		}
+	}
+}

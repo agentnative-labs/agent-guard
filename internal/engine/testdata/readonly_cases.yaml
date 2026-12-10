@@ -1,0 +1,219 @@
+cases:
+  # Ported from readonly-guard.test.mjs: ALLOWED
+  - {command: "rg foo src", agent: explorer, expect: allow}
+  - {command: "ls -la", agent: explorer, expect: allow}
+  - {command: "git status", agent: explorer, expect: allow}
+  - {command: "git log --oneline -5", agent: explorer, expect: allow}
+  - {command: "git branch -a", agent: explorer, expect: allow}
+  - {command: "git remote -v", agent: explorer, expect: allow}
+  - {command: "cat a.txt | sort | uniq -c | head -5", agent: explorer, expect: allow}
+  - {command: "rg foo 2>&1", agent: explorer, expect: allow}
+  - {command: "rg foo 2>/dev/null", agent: explorer, expect: allow}
+  - {command: "rg foo >/dev/null 2>&1", agent: explorer, expect: allow}
+  - {command: "rg foo &>/dev/null", agent: explorer, expect: allow}
+  - {command: "echo hi >&2", agent: explorer, expect: allow}
+  - {command: "rg 'a>b' src", agent: explorer, expect: allow}
+  - {command: "rg \"a > b; c | d\"", agent: explorer, expect: allow}
+  - {command: "cd x && git diff", agent: explorer, expect: allow}
+  - {command: "yq '.a' file.yaml", agent: explorer, expect: allow}
+  - {command: "echo ok; pwd\nls", agent: explorer, expect: allow}
+  - {command: "git --no-pager diff", agent: explorer, expect: allow}
+  - {command: "git -C /tmp/x log", agent: explorer, expect: allow}
+  - {command: "git remote --verbose", agent: explorer, expect: allow}
+  - {command: "git log | grep x", agent: explorer, expect: allow}
+  - {command: "grep -rn foo src", agent: explorer, expect: allow}
+  - {command: "git branch --list 'f*'", agent: explorer, expect: allow}
+  - {command: "git branch --contains abc123", agent: explorer, expect: allow}
+  - {command: "git branch -a --merged main", agent: explorer, expect: allow}
+  - {command: "git reflog", agent: explorer, expect: allow}
+  - {command: "git reflog show HEAD", agent: explorer, expect: allow}
+  - {command: "git reflog --oneline", agent: explorer, expect: allow}
+  - {command: "sort x | uniq -c", agent: explorer, expect: allow}
+  - {command: "uniq -f 1", agent: explorer, expect: allow}
+  - {command: "git branch --sort -committerdate", agent: explorer, expect: allow}
+  - {command: "git branch --format '%(refname)'", agent: explorer, expect: allow}
+  - {command: "git log --oneline", agent: explorer, expect: allow}
+  - {command: "sort -n f", agent: explorer, expect: allow}
+  - {command: "od -c f", agent: explorer, expect: allow}
+  - {command: "hexdump -C f", agent: explorer, expect: allow}
+  - {command: "sed -n '1,20p' f", agent: explorer, expect: allow}
+  - {command: "sed -n 5p f g", agent: explorer, expect: allow}
+  - {command: "sed -n '$p' f", agent: explorer, expect: allow}
+  - {command: "sed -n '1,3p;10,$p' f", agent: explorer, expect: allow}
+  - {command: "cat f | sed -n '2,4p'", agent: explorer, expect: allow}
+  - {command: "rg -n '^#' f | awk -F: '$1<260' | tail -4", agent: explorer, expect: allow}
+  - {command: "awk '{print $1}' f", agent: explorer, expect: allow}
+  - {command: "awk -F, -v n=2 '$1>5 || NR==1 {print $n}' f g", agent: explorer, expect: allow}
+  - {command: "awk -F : 'NR>1{s+=$2} END{print s}' f", agent: explorer, expect: allow}
+  - {command: "awk 'BEGIN{while ((getline line < \"f\") > 0) n++; print n}'", agent: explorer, expect: allow}
+  - {command: "rg --files -g '!dist' --hidden | xargs wc -l", agent: explorer, expect: allow}
+  - {command: "fd -e ts -0 | xargs -0 wc -l", agent: explorer, expect: allow}
+  - {command: "xargs -r -n 1 head -5", agent: explorer, expect: allow}
+  - {command: "xargs -n1 -P4 cat", agent: explorer, expect: allow}
+  - {command: "xargs -I {} ls {}", agent: explorer, expect: allow}
+  - {command: "xargs", agent: explorer, expect: allow}
+  - {command: "xargs git log --oneline", agent: explorer, expect: allow}
+  # Ported: literal backtick inside single quotes
+  - {command: "rg -n 'a|^\\| *`?auth' f", agent: explorer, expect: allow}
+
+  # Ported from readonly-guard.test.mjs: BLOCKED
+  - {command: "echo hi > out.txt", agent: explorer, expect: deny}
+  - {command: "echo hi >> out.txt", agent: explorer, expect: deny}
+  - {command: "cat a | tee out.txt", agent: explorer, expect: deny}
+  - {command: "node -e 'process.exit(0)'", agent: explorer, expect: deny}
+  - {command: "npm test", agent: explorer, expect: deny}
+  - {command: "echo $(rm -rf x)", agent: explorer, expect: deny}
+  - {command: "echo `rm x`", agent: explorer, expect: deny}
+  - {command: "echo \"$(rm x)\"", agent: explorer, expect: deny}
+  - {command: "cat <(rm x)", agent: explorer, expect: deny}
+  - {command: "git commit -m x", agent: explorer, expect: deny}
+  - {command: "git branch -D x", agent: explorer, expect: deny}
+  - {command: "git remote add x y", agent: explorer, expect: deny}
+  - {command: "git -c core.pager=x log", agent: explorer, expect: deny}
+  - {command: "git -C x", agent: explorer, expect: deny}
+  - {command: "git branch newbranch", agent: explorer, expect: deny}
+  - {command: "git branch -f x y", agent: explorer, expect: deny}
+  - {command: "git branch --force x y", agent: explorer, expect: deny}
+  - {command: "git branch -t x y", agent: explorer, expect: deny}
+  - {command: "git branch --track x y", agent: explorer, expect: deny}
+  - {command: "git branch --no-track x", agent: explorer, expect: deny}
+  - {command: "git branch --unset-upstream", agent: explorer, expect: deny}
+  - {command: "git branch --edit-description", agent: explorer, expect: deny}
+  - {command: "git reflog expire --all", agent: explorer, expect: deny}
+  - {command: "git reflog delete HEAD@{0}", agent: explorer, expect: deny}
+  - {command: "git reflog drop", agent: explorer, expect: deny}
+  - {command: "git diff --output=out.txt", agent: explorer, expect: deny}
+  - {command: "git log --output out.txt", agent: explorer, expect: deny}
+  - {command: "sed -n -I '' 's/a/b/' f", agent: explorer, expect: deny}
+  - {command: "sed '1,20p' f", agent: explorer, expect: deny}
+  - {command: "sed -n 's/a/b/p' f", agent: explorer, expect: deny}
+  - {command: "sed -n '1w out' f", agent: explorer, expect: deny}
+  - {command: "sed -n '1p;w out' f", agent: explorer, expect: deny}
+  - {command: "sed -n '1e rm x' f", agent: explorer, expect: deny}
+  - {command: "sed -n -e '1p' f", agent: explorer, expect: deny}
+  - {command: "sed -n '1p' f -i", agent: explorer, expect: deny}
+  - {command: "sed -n '1p' -- f", agent: explorer, expect: deny}
+  - {command: "sed -n '1p' *.txt", agent: explorer, expect: deny}
+  - {command: "sed -n", agent: explorer, expect: deny}
+  - {command: "awk '{print > \"out\"}' f", agent: explorer, expect: deny}
+  - {command: "awk '{print $1 >> \"out\"}' f", agent: explorer, expect: deny}
+  - {command: "awk '{printf \"%s\", $1 > \"out\"}' f", agent: explorer, expect: deny}
+  - {command: "awk '{print | \"sh\"}' f", agent: explorer, expect: deny}
+  - {command: "awk 'BEGIN{\"date\" | getline d}'", agent: explorer, expect: deny}
+  - {command: "awk 'BEGIN{system(\"rm x\")}'", agent: explorer, expect: deny}
+  - {command: "awk '@include \"x\"'", agent: explorer, expect: deny}
+  - {command: "awk -f prog.awk f", agent: explorer, expect: deny}
+  - {command: "awk -i inplace '{print}' f", agent: explorer, expect: deny}
+  - {command: "awk -e '{print}' f", agent: explorer, expect: deny}
+  - {command: "awk '{print}' f -i", agent: explorer, expect: deny}
+  - {command: "awk '{print}' *.txt", agent: explorer, expect: deny}
+  - {command: "awk", agent: explorer, expect: deny}
+  - {command: "sed -i s/a/b/ file", agent: explorer, expect: deny}
+  - {command: "xxd -r -p - out", agent: explorer, expect: deny}
+  - {command: "xxd file", agent: explorer, expect: deny}
+  - {command: "uniq in out", agent: explorer, expect: deny}
+  - {command: "uniq - out", agent: explorer, expect: deny}
+  - {command: "uniq in", agent: explorer, expect: deny}
+  - {command: "uniq -f 1 in", agent: explorer, expect: deny}
+  - {command: "uniq --skip-fields 1 in", agent: explorer, expect: deny}
+  - {command: "uniq -- in", agent: explorer, expect: deny}
+  - {command: "git branch newname", agent: explorer, expect: deny}
+  - {command: "git branch --sort -committerdate newname", agent: explorer, expect: deny}
+  - {command: "sort --out=x in", agent: explorer, expect: deny}
+  - {command: "sort --outp x", agent: explorer, expect: deny}
+  - {command: "sort --output x in", agent: explorer, expect: deny}
+  - {command: "fd --exec-b rm", agent: explorer, expect: deny}
+  - {command: "fd --exe rm", agent: explorer, expect: deny}
+  - {command: "rg --pre=x foo", agent: explorer, expect: deny}
+  - {command: "yq --inpl '.a=1' f.yaml", agent: explorer, expect: deny}
+  - {command: "git branch --dele x", agent: explorer, expect: deny}
+  - {command: "git diff --outp=x", agent: explorer, expect: deny}
+  - {command: "fd -x rm", agent: explorer, expect: deny}
+  - {command: "fd --exec rm", agent: explorer, expect: deny}
+  - {command: "rg --pre ./x foo", agent: explorer, expect: deny}
+  - {command: "sort -o out in", agent: explorer, expect: deny}
+  - {command: "yq -i '.a=1' f.yaml", agent: explorer, expect: deny}
+  - {command: "ls && rm x", agent: explorer, expect: deny}
+  - {command: "ls & rm x", agent: explorer, expect: deny}
+  - {command: "VAR=1 rm x", agent: explorer, expect: deny}
+  - {command: "xargs rm", agent: explorer, expect: deny}
+  - {command: "rg --files | xargs rm -f", agent: explorer, expect: deny}
+  - {command: "xargs -I {} mv {} out", agent: explorer, expect: deny}
+  - {command: "xargs sh -c 'rm x'", agent: explorer, expect: deny}
+  - {command: "xargs sed -n 1p", agent: explorer, expect: deny}
+  - {command: "xargs awk '{print}'", agent: explorer, expect: deny}
+  - {command: "xargs sort -o out", agent: explorer, expect: deny}
+  - {command: "xargs -p wc -l", agent: explorer, expect: deny}
+  - {command: "xargs --max-args=1 wc -l", agent: explorer, expect: deny}
+  - {command: "xargs xargs rm", agent: explorer, expect: deny}
+
+  # Ported: reason cases (reasons are asserted in Go tests); the unmatched backtick is a parse error now
+  - {command: "rg -n \"a|^\\| *`?auth\" f", agent: explorer, expect: deny}
+  - {command: "echo $(id)", agent: explorer, expect: deny}
+  - {command: "cat <(ls)", agent: explorer, expect: deny}
+
+  # Ported: agent identity cases
+  - {command: "echo x > /tmp/t", agent: architect, expect: deny}
+  - {command: "echo x > /tmp/t", agent: explorer, expect: deny}
+  - {command: "echo x > /tmp/t", agent: reviewer, expect: deny}
+  - {command: "echo x > /tmp/t", agent: goldfish, expect: deny}
+  - {command: "echo x > /tmp/t", agent: implementer, expect: allow}
+  - {command: "echo x > /tmp/t", agent: general-purpose, expect: allow}
+
+  # New behavior of the syntax-tree engine (no counterpart in the old guard)
+  - {command: "sed -n '1p' \"*.txt\"", agent: explorer, expect: allow}
+  - {command: "awk '{print}' '*.txt'", agent: explorer, expect: allow}
+  - {command: "bash -c 'ls; rm x'", agent: explorer, expect: deny}
+  - {command: "bash -c 'ls | head -5'", agent: explorer, expect: allow}
+  - {command: "bash -c \"bash -c 'rm x'\"", agent: explorer, expect: deny}
+  - {command: "echo hi > /dev/null", agent: explorer, expect: allow}
+  - {command: "echo hi 2>&-", agent: explorer, expect: allow}
+  - {command: "cat < f", agent: explorer, expect: allow}
+  - {command: "cat <<< hello", agent: explorer, expect: allow}
+  - {command: "echo hi <> f", agent: explorer, expect: deny}
+  - {command: "echo hi >| out", agent: explorer, expect: deny}
+  - {command: "echo hi >& out", agent: explorer, expect: deny}
+  - {command: "f() { rm x; }", agent: explorer, expect: deny}
+  - {command: "$CMD x", agent: explorer, expect: deny}
+  - {command: "git diff $REF", agent: explorer, expect: deny}
+  - {command: "echo 'unterminated", agent: explorer, expect: deny}
+  - {command: "echo 'unterminated", agent: implementer, expect: allow}
+
+  # Review fixes: extended globs
+  - {command: "ls *($(touch /tmp/x))", agent: explorer, expect: deny}
+  - {command: "echo ?(`touch /tmp/x`)", agent: explorer, expect: deny}
+  # zsh payloads are not re-parsed
+  - {command: "zsh -c 'ls'", agent: explorer, expect: deny}
+  # Brace expansion
+  - {command: "fd . {-x,rm}", agent: explorer, expect: deny}
+  - {command: "git log -1 {--output=/tmp/x,HEAD}", agent: explorer, expect: deny}
+  - {command: "sort {-o,/tmp/x} f", agent: explorer, expect: deny}
+  - {command: "rg {--pre=sh,x} .", agent: explorer, expect: deny}
+  - {command: "sed -n 1p {-i,f}", agent: explorer, expect: deny}
+  - {command: "yq {-i,.a=1} f.yaml", agent: explorer, expect: deny}
+  - {command: "echo '{a,b}'", agent: explorer, expect: allow}
+  - {command: "ls {a,b}", agent: explorer, expect: allow}
+  - {command: "fd -e go | xargs -I {} cat {}", agent: explorer, expect: allow}
+  # Arithmetic and test constructs
+  - {command: "(( x ))", agent: explorer, expect: deny}
+  - {command: "let x", agent: explorer, expect: deny}
+  - {command: "[[ $x -eq 0 ]]", agent: explorer, expect: deny}
+  - {command: "echo $((x))", agent: explorer, expect: deny}
+  # Environment assignment prefixes
+  - {command: "GIT_EXTERNAL_DIFF='cmd' git diff", agent: explorer, expect: deny}
+  - {command: "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=cmd git status", agent: explorer, expect: deny}
+  - {command: "RIPGREP_CONFIG_PATH=f rg x", agent: explorer, expect: deny}
+  - {command: "BASH_ENV=/dev/stdin bash -c ls", agent: explorer, expect: deny}
+  - {command: "LC_ALL=C sort f", agent: explorer, expect: allow}
+  - {command: "TZ=UTC date", agent: explorer, expect: allow}
+  - {command: "x=1", agent: explorer, expect: allow}
+  # Was allow before: VAR is outside the safe prefix set
+  - {command: "VAR=1 rg x", agent: explorer, expect: deny}
+  - {command: "GIT_EXTERNAL_DIFF='cmd' git diff", agent: implementer, expect: allow}
+  # Write and exec flags
+  - {command: "sort --compress-program=sh f", agent: explorer, expect: deny}
+  - {command: "yq -s '.a' f.yaml", agent: explorer, expect: deny}
+  - {command: "yq --split-exp '.a' f.yaml", agent: explorer, expect: deny}
+  - {command: "file f", agent: explorer, expect: allow}
+  - {command: "file -C -m magic", agent: explorer, expect: deny}
+  - {command: "file --compile -m magic", agent: explorer, expect: deny}

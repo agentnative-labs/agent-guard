@@ -1,0 +1,7 @@
+version: 1
+agents:
+  explorer: readonly
+  architect: readonly
+  reviewer: readonly
+  goldfish: readonly
+  implementer: writer

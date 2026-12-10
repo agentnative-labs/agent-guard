@@ -1,0 +1,174 @@
+package cli_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/semiherdogan/agent-guard/internal/cli"
+)
+
+const policyYAML = `version: 1
+deny_always: ["git push"]
+agents:
+  explorer: readonly
+  implementer: writer
+`
+
+// setup points XDG_CONFIG_HOME at a temp dir; policy may be empty for no global file.
+func setup(t *testing.T, policy string) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	cfg := filepath.Join(dir, "agent-guard")
+	if err := os.MkdirAll(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if policy != "" {
+		if err := os.WriteFile(filepath.Join(cfg, "policy.yaml"), []byte(policy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cfg
+}
+
+func run(args ...string) (int, string, string) {
+	var out, errOut bytes.Buffer
+	code := cli.Run(args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestCheck(t *testing.T) {
+	setup(t, policyYAML)
+	tests := []struct {
+		args []string
+		code int
+		out  []string
+	}{
+		{[]string{"check", "--agent", "explorer", "--", "git diff --stat | head -5"}, cli.ExitOK,
+			[]string{"allowed (agent explorer, role readonly)", `allowed: built-in, role readonly, rule "git: read-only"`, `rule "head"`}},
+		{[]string{"check", "--agent", "explorer", "--", "sed -i s/a/b/ f"}, cli.ExitFailed,
+			[]string{"denied (agent explorer, role readonly)", `denied: role readonly, command "sed -i s/a/b/ f": `}},
+		{[]string{"check", "--agent", "explorer", "--", "echo $(rm x)"}, cli.ExitFailed,
+			[]string{`substitution "$(rm x)"`}},
+		{[]string{"check", "--agent", "explorer", "--", "bash -c 'ls; rm x'"}, cli.ExitFailed,
+			[]string{`allowed: built-in, role readonly, rule "ls"`, `denied: role readonly, command "rm x"`}},
+		{[]string{"check", "--", "git -C . push"}, cli.ExitFailed,
+			[]string{"denied (agent none, role unrestricted)", "deny_always"}},
+		{[]string{"check", "--", "make", "build", ">", "out.txt"}, cli.ExitOK,
+			[]string{`allowed: built-in, role unrestricted, rule "*"`}},
+		{[]string{"check", "--agent", "explorer", "--cwd", "/tmp", "--", "ls"}, cli.ExitOK,
+			[]string{"allowed (agent explorer, role readonly)"}},
+	}
+	for _, tt := range tests {
+		code, out, errOut := run(tt.args...)
+		if code != tt.code {
+			t.Errorf("%v: exit %d, want %d (stderr %q)", tt.args, code, tt.code, errOut)
+		}
+		for _, want := range tt.out {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: output %q lacks %q", tt.args, out, want)
+			}
+		}
+	}
+}
+
+func TestCheckUsageAndPolicyErrors(t *testing.T) {
+	setup(t, policyYAML)
+	if code, _, errOut := run("check", "--agent", "explorer"); code != cli.ExitError || errOut == "" {
+		t.Errorf("missing command: exit %d stderr %q", code, errOut)
+	}
+	if code, _, _ := run("check", "--nope", "--", "ls"); code != cli.ExitError {
+		t.Errorf("bad flag: exit %d", code)
+	}
+
+	cfg := setup(t, "version: 1\nunknown: true\n")
+	code, _, errOut := run("check", "--", "ls")
+	if code != cli.ExitError || !strings.Contains(errOut, filepath.Join(cfg, "policy.yaml")) {
+		t.Errorf("invalid policy: exit %d stderr %q", code, errOut)
+	}
+}
+
+func TestCheckWithoutGlobalPolicy(t *testing.T) {
+	setup(t, "")
+	if code, _, _ := run("check", "--", "rm x"); code != cli.ExitOK {
+		t.Errorf("exit %d", code)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{nil, {"bogus"}} {
+		code, _, errOut := run(args...)
+		if code != cli.ExitError || !strings.Contains(errOut, "check") || !strings.Contains(errOut, "test") {
+			t.Errorf("%v: exit %d stderr %q", args, code, errOut)
+		}
+	}
+}
+
+func writeCases(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "cases.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestTestCommand(t *testing.T) {
+	cfg := setup(t, policyYAML)
+
+	pass := writeCases(t, "cases:\n  - {command: \"ls\", agent: explorer, expect: allow}\n  - {command: \"rm x\", agent: explorer, expect: deny, cwd: /tmp}\n")
+	code, out, _ := run("test", pass)
+	if code != cli.ExitOK || !strings.Contains(out, "2 cases, 2 passed, 0 failed") {
+		t.Errorf("pass: exit %d out %q", code, out)
+	}
+
+	fail := writeCases(t, "cases:\n  - {command: \"rm x\", agent: explorer, expect: allow}\n  - {command: \"ls\", agent: explorer, expect: allow}\n")
+	code, out, _ = run("test", fail)
+	for _, want := range []string{`FAIL command "rm x" agent "explorer": expected allow, got deny`, `denied: role readonly`, "2 cases, 1 passed, 1 failed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("fail output %q lacks %q", out, want)
+		}
+	}
+	if code != cli.ExitFailed {
+		t.Errorf("fail: exit %d", code)
+	}
+
+	for name, body := range map[string]string{
+		"bad expect":    "cases:\n  - {command: ls, expect: maybe}\n",
+		"unknown field": "cases:\n  - {command: ls, expect: allow, nope: 1}\n",
+		"no command":    "cases:\n  - {expect: allow}\n",
+	} {
+		if code, _, errOut := run("test", writeCases(t, body)); code != cli.ExitError || errOut == "" {
+			t.Errorf("%s: exit %d stderr %q", name, code, errOut)
+		}
+	}
+	if code, _, _ := run("test", filepath.Join(cfg, "nope.yaml")); code != cli.ExitError {
+		t.Errorf("missing file: exit %d", code)
+	}
+
+	// Default file lives next to the global policy.
+	if err := os.WriteFile(filepath.Join(cfg, "policy-tests.yaml"), []byte("cases:\n  - {command: ls, agent: explorer, expect: allow}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := run("test"); code != cli.ExitOK || !strings.Contains(out, "1 passed") {
+		t.Errorf("default file: exit %d out %q", code, out)
+	}
+}
+
+func TestPortedReadonlyCases(t *testing.T) {
+	cfg := setup(t, "")
+	policyData, err := os.ReadFile(filepath.Join("..", "engine", "testdata", "readonly_policy.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "policy.yaml"), policyData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := run("test", filepath.Join("..", "engine", "testdata", "readonly_cases.yaml"))
+	if code != cli.ExitOK {
+		t.Errorf("exit %d\n%s\n%s", code, out, errOut)
+	}
+}

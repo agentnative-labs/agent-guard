@@ -1,0 +1,15 @@
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+
+[tasks.build]
+description = "Build bin/agent-guard"
+run = "go build -o bin/agent-guard ./cmd/agent-guard"
+
+[tasks.test]
+description = "Run unit tests"
+run = "go test ./..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run"
