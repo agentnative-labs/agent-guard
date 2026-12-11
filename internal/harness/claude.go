@@ -39,7 +39,7 @@ const (
 	legacyEcho        = "echo"
 	wordSeparator     = " "
 	onPathSuffix      = " on PATH"
-	missingMessageFmt = "agent-guard: binary not found at %s, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the %s settings."
+	missingMessageFmt = "agent-guard fallback, printed only if the binary is missing: %s not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the %s settings."
 
 	maxSettingsSize int64 = 8 << 20
 

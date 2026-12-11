@@ -320,7 +320,7 @@ const result = await handler({ toolName, input: { command: "rm -rf x" } }, ctx);
 process.stdout.write(JSON.stringify(result === undefined ? "undefined" : result));
 `
 	// nodeStub records its arguments and stdin, then exits with STUB_EXIT.
-	nodeStub = "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$STUB_DIR/args\"\ncat > \"$STUB_DIR/stdin\"\nprintf 'blocked by stub\\n' >&2\nexit \"$STUB_EXIT\"\n"
+	nodeStub = "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$STUB_DIR/args\"\ncat > \"$STUB_DIR/stdin\"\nprintf '\\nblocked by stub\\n' >&2\nexit \"$STUB_EXIT\"\n"
 )
 
 // nodeWithTypes returns node when it runs TypeScript directly, or skips.

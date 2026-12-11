@@ -21,7 +21,7 @@ func TestCodexDecisions(t *testing.T) {
 	}{
 		{"string command allowed", fixture(t, "codex_allowed.json"), []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
 		{"string command denied", fixture(t, "codex_string.json"), []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{"agent-guard: blocked for agent explorer (role readonly)\n", `command "rm -rf build"`}},
+			[]string{"agent-guard: policy decision, blocked for agent explorer (role readonly)\n", `command "rm -rf build"`}},
 		{"no agent is the default role", fixture(t, "codex_string.json"), nil, hook.ExitAllow, nil},
 		{"argv shell script", fixture(t, "codex_argv_script.json"), []string{agentFlag, "explorer"}, hook.ExitBlock,
 			[]string{`command "rm -rf x"`}},
@@ -116,7 +116,7 @@ func TestCodexUnrecognizedShapeFails(t *testing.T) {
 	for payload, want := range tests {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(payload, hook.HarnessCodex)
-		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, want) {
+		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, want) {
 			t.Errorf("%s: exit %d stdout %q stderr %q, want %q", payload, code, out, errOut, want)
 		}
 		if want != "invalid hook payload" && !strings.Contains(errOut, "unrecognized Codex payload shape") {
@@ -129,7 +129,7 @@ func TestCodexFailClosed(t *testing.T) {
 	for _, stdin := range []string{"", "not json", `{"tool_name":7}`, `{"tool_name":"Bash","cwd":1,"tool_input":{"command":"ls"}}`} {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(stdin, hook.HarnessCodex)
-		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) {
+		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
 			t.Errorf("%q: exit %d stdout %q stderr %q", stdin, code, out, errOut)
 		}
 	}
@@ -146,7 +146,7 @@ func TestHookFlags(t *testing.T) {
 	} {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(payload, args...)
-		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) {
+		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
 		}
 	}

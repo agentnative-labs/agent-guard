@@ -81,11 +81,11 @@ func TestClaudeDenied(t *testing.T) {
 		want    []string
 	}{
 		{"mapped agent, denied command", "claude_agent_denied.json",
-			[]string{"agent-guard: blocked for agent explorer (role readonly)\n", `denied: role readonly, command "rm -rf build": `}},
+			[]string{"agent-guard: policy decision, blocked for agent explorer (role readonly)\n", `denied: role readonly, command "rm -rf build": `}},
 		{"only the denied part is listed", "claude_agent_multi.json",
-			[]string{"agent-guard: blocked for agent explorer (role readonly)\n", `command "rm -rf build"`}},
+			[]string{"agent-guard: policy decision, blocked for agent explorer (role readonly)\n", `command "rm -rf build"`}},
 		{"deny_always without agent_type", "claude_deny_always.json",
-			[]string{"agent-guard: blocked for agent none (role unrestricted)\n", "deny_always"}},
+			[]string{"agent-guard: policy decision, blocked for agent none (role unrestricted)\n", "deny_always"}},
 	}
 	for _, tt := range tests {
 		setup(t, mappedPolicy)
@@ -105,8 +105,30 @@ func TestClaudeDenied(t *testing.T) {
 
 	setup(t, mappedPolicy)
 	_, _, errOut := runHook(fixture(t, "claude_agent_multi.json"), "claude")
-	if lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n"); len(lines) != 2 {
+	if lines := strings.Split(strings.Trim(errOut, "\n"), "\n"); len(lines) != 2 {
 		t.Errorf("want header plus one denied line, got %q", errOut)
+	}
+}
+
+func TestDenialStartsOnItsOwnLine(t *testing.T) {
+	setup(t, mappedPolicy)
+	_, _, errOut := runHook(fixture(t, "claude_agent_denied.json"), "claude")
+	if !strings.HasPrefix(errOut, "\n"+hook.BlockedPrefix+" for agent explorer (role readonly)\n") {
+		t.Errorf("stderr %q", errOut)
+	}
+}
+
+func TestGuardFailureStartsOnItsOwnLine(t *testing.T) {
+	setup(t, mappedPolicy)
+	_, _, errOut := runHook("not json", "claude")
+	if !strings.HasPrefix(errOut, "\n"+guardFailure) {
+		t.Errorf("stderr %q", errOut)
+	}
+}
+
+func TestHasPrefixIgnoresLeadingNewline(t *testing.T) {
+	if !hook.HasPrefix("\n"+hook.BlockedPrefix+" x", hook.BlockedPrefix) || hook.HasPrefix("\n"+hook.FailurePrefix, hook.BlockedPrefix) {
+		t.Error("HasPrefix must trim only the leading newline and compare the rest")
 	}
 }
 
@@ -143,7 +165,7 @@ func TestClaudeFailClosed(t *testing.T) {
 	for _, tt := range tests {
 		path := setup(t, tt.policy)
 		code, out, errOut := runHook(tt.stdin, "claude")
-		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) {
+		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
 			t.Errorf("%s: exit %d stdout %q stderr %q", tt.name, code, out, errOut)
 		}
 		if strings.Contains(tt.name, "policy") && !strings.Contains(errOut, path) {
@@ -156,7 +178,7 @@ func TestUnknownOrMissingHarness(t *testing.T) {
 	setup(t, mappedPolicy)
 	for _, args := range [][]string{{"bogus"}, {}, {"claude", "extra"}} {
 		code, out, errOut := runHook(fixture(t, "claude_documented.json"), args...)
-		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, "supported: "+hook.HarnessClaude) {
+		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, "supported: "+hook.HarnessClaude) {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
 		}
 	}

@@ -168,6 +168,22 @@ func TestInstallRewritesOutdatedWrapper(t *testing.T) {
 	}
 }
 
+func TestInstallUpdatesPreviousMessageWrapper(t *testing.T) {
+	h := newHost(t)
+	h.write(t, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":`+mustJSON(t, previousMessageCommand)+`,"timeout":10,"onFailure":"block"}]}]}}`)
+	p, _ := h.run(t, true)
+	if p.Change != harness.ChangeUpdate || len(p.Removed) != 0 {
+		t.Errorf("plan %+v", p)
+	}
+	got := h.read(t)
+	if gjson.Get(got, "hooks.PreToolUse.0.hooks.0.command").String() != bareCommand || len(gjson.Get(got, "hooks.PreToolUse").Array()) != 1 {
+		t.Errorf("got %s", got)
+	}
+	if again, _ := h.plan(t, true); again.Change != harness.ChangeNone {
+		t.Errorf("second install must be a no-op: %+v", again)
+	}
+}
+
 func TestUninstallRemovesBothGenerations(t *testing.T) {
 	h := newHost(t)
 	h.write(t, `{"hooks":{"PreToolUse":[`+
@@ -176,6 +192,29 @@ func TestUninstallRemovesBothGenerations(t *testing.T) {
 	p, _ := h.run(t, false)
 	if p.Change != harness.ChangeRemove || len(p.Removed) != 2 || ownCount(t, h.read(t)) != 0 {
 		t.Errorf("plan %+v got %s", p, h.read(t))
+	}
+}
+
+func TestUninstallRemovesEveryGeneration(t *testing.T) {
+	const foreign = `{"matcher":"Bash","hooks":[{"type":"command","command":"other-tool check"}]}`
+	for _, tt := range []struct{ name, command string }{
+		{"legacy plain", legacyBare},
+		{"echo wrapper", echoCommand},
+		{"previous message wrapper", previousMessageCommand},
+		{"current wrapper", bareCommand},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHost(t)
+			h.write(t, `{"hooks":{"PreToolUse":[`+foreign+`,{"matcher":"Bash","hooks":[{"type":"command","command":`+mustJSON(t, tt.command)+`}]}]}}`)
+			p, _ := h.run(t, false)
+			got := h.read(t)
+			if p.Change != harness.ChangeRemove || len(p.Removed) != 1 || ownCount(t, got) != 0 {
+				t.Errorf("plan %+v got %s", p, got)
+			}
+			if pre := gjson.Get(got, "hooks.PreToolUse").Array(); len(pre) != 1 || pre[0].Raw != foreign {
+				t.Errorf("foreign hook changed: %s", got)
+			}
+		})
 	}
 }
 

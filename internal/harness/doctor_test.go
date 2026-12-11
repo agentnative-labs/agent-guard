@@ -3,6 +3,7 @@ package harness_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,8 +171,8 @@ func TestDoctorPolicy(t *testing.T) {
 }
 
 func TestDoctorSampleDecision(t *testing.T) {
-	blocked := hook.BlockedPrefix + " for agent main (role readonly)\n"
-	failure := hook.FailurePrefix + ": boom\n"
+	blocked := "\n" + hook.BlockedPrefix + " for agent main (role readonly)\n"
+	failure := "\n" + hook.FailurePrefix + ": boom\n"
 	tests := []struct {
 		name   string
 		res    harness.HookResult
@@ -189,6 +190,27 @@ func TestDoctorSampleDecision(t *testing.T) {
 			h := installed(t)
 			h.env.RunHook = func(string, []byte, string) harness.HookResult { return tt.res }
 			wantStatus(t, diagnose(t, h), checkSample, tt.status)
+		})
+	}
+}
+
+func TestDoctorSampleDecisionUnknownDenialIsFailure(t *testing.T) {
+	const oldDenial = "agent-guard: blocked for agent x (role y)\n"
+	tests := []struct{ name, stderr string }{
+		{"wrapper fallback for a missing binary", fmt.Sprintf(missingFmt, bareLocation) + "\n"},
+		{"old denial prefix", "\n" + oldDenial},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := installed(t)
+			h.env.RunHook = func(string, []byte, string) harness.HookResult {
+				return harness.HookResult{ExitCode: hook.ExitBlock, Stderr: tt.stderr}
+			}
+			checks := diagnose(t, h)
+			wantStatus(t, checks, checkSample, harness.StatusFail)
+			if strings.Contains(checks[checkSample].Detail, "blocked by policy") {
+				t.Errorf("detail %q", checks[checkSample].Detail)
+			}
 		})
 	}
 }

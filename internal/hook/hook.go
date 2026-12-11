@@ -34,9 +34,17 @@ const AgentFlag = "agent"
 
 // Prefixes the hook writes to stderr when it blocks; doctor recognizes a working decision by them.
 const (
-	BlockedPrefix = "agent-guard: blocked"
+	BlockedPrefix = "agent-guard: policy decision, blocked"
 	FailurePrefix = "agent-guard: guard failure, command blocked"
 )
+
+// outputLead starts every blocking message so it begins on its own line after the harness's bracketed command label.
+const outputLead = "\n"
+
+// HasPrefix reports whether a hook's stderr starts with prefix, ignoring the leading newline.
+func HasPrefix(stderr, prefix string) bool {
+	return strings.HasPrefix(strings.TrimLeft(stderr, outputLead), prefix)
+}
 
 const (
 	invalidPayload = "invalid hook payload: "
@@ -170,7 +178,7 @@ func decide(req request) (engine.Decision, policy.Resolved, error) {
 // blockReason is the text the model sees: a header, then one line per denied explanation, then a note when an untrusted repository file was skipped.
 func blockReason(d engine.Decision, repo policy.RepoFile) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, BlockedPrefix+" for agent %s (role %s)\n", d.AgentName(), d.Role)
+	fmt.Fprintf(&b, outputLead+BlockedPrefix+" for agent %s (role %s)\n", d.AgentName(), d.Role)
 	for _, x := range d.Explanations {
 		if x.Verdict == engine.VerdictDenied {
 			fmt.Fprintf(&b, "%s\n", x.Line(d.Role))
@@ -183,7 +191,7 @@ func blockReason(d engine.Decision, repo policy.RepoFile) string {
 }
 
 func failClosed(stderr io.Writer, detail string) {
-	printf(stderr, FailurePrefix+": %s\n", detail)
+	printf(stderr, outputLead+FailurePrefix+": %s\n", detail)
 }
 
 func supported() string {

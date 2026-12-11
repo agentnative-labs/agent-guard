@@ -187,7 +187,7 @@ func TestInstallPrint(t *testing.T) {
 		t.Fatalf("shape: %s", out)
 	}
 	e := g[0].Hooks[0]
-	wantCommand := "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
+	wantCommand := "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard fallback, printed only if the binary is missing: agent-guard on PATH not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
 	if e.Type != "command" || e.Command != wantCommand || e.Timeout != 10 || e.OnFailure != "block" {
 		t.Errorf("entry %+v", e)
 	}

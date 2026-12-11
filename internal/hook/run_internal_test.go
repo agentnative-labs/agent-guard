@@ -14,7 +14,7 @@ func TestRunRecoversFromAdapterPanic(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := Run([]string{panicHarness}, strings.NewReader(""), &out, &errOut)
-	if code != ExitBlock || out.Len() != 0 || !strings.HasPrefix(errOut.String(), "agent-guard: guard failure, command blocked: ") {
+	if code != ExitBlock || out.Len() != 0 || !strings.HasPrefix(errOut.String(), "\nagent-guard: guard failure, command blocked: ") {
 		t.Errorf("exit %d stdout %q stderr %q", code, out.String(), errOut.String())
 	}
 }

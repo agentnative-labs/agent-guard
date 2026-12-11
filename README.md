@@ -185,8 +185,8 @@ For a harness that agent-guard does not support, you can wire it by hand with a 
 Result:
 
 - Exit 0 with no output: allow.
-- Exit 2: block. The reason for the model is on stderr.
-- Any failure (invalid JSON, missing, empty or blank `command`, a key of the wrong type, a policy error) is also exit 2, with a message starting `agent-guard: guard failure, command blocked`. The hook fails closed.
+- Exit 2: block. The reason for the model is on stderr: a newline, then a first line starting `agent-guard: policy decision, blocked`.
+- Any failure (invalid JSON, missing, empty or blank `command`, a key of the wrong type, a policy error) is also exit 2, with a message that is a newline followed by a line starting `agent-guard: guard failure, command blocked`. The hook fails closed.
 
 `generic` is only a hook name. It is not a harness for `install`, `uninstall`, `doctor`, `detect` or `--harness`.
 
@@ -298,8 +298,8 @@ untrust [DIR]                               remove the approvals of the project'
 
 - It is not a sandbox. It guards shell commands that an agent sends through the hook; it does not cover file edit tools, network or MCP tools, and a determined process can get around it.
 - An agent with a `writer` or `unrestricted` role can edit the policy file, or a repository file, itself.
-- The OpenCode export is lossy: for restricted roles the export never allows more than the engine does, except for two protected path cases: unquoted globs such as `~/.s*/id_rsa`, and relative names reached only through the working directory. Restricted roles also lose some commands that patterns cannot express, and unrestricted roles get only the literal `deny_always` patterns as a best-effort floor that quoting or wrappers can get around. Protected paths are exported as text patterns (`~/`, `$HOME/`, `${HOME}/` and absolute forms); restricted roles additionally deny any command that mentions the home-relative name of a protected path (for example `.ssh`), which over-denies on purpose.
-- Protected paths are checked on the command text only. There is no symlink resolution, and a path held in a variable other than `HOME`, built by a command substitution, or passed through `xargs` is not seen. Programs that read those directories by themselves (`ssh`, `aws`, `gh`, `git` over SSH) are not blocked.
+- The OpenCode export is lossy: for restricted roles the export never allows more than the engine does, except for three protected path cases: unquoted globs such as `~/.s*/id_rsa`, relative names reached only through the working directory, and non-canonical spellings such as a different letter case or doubled slashes (`~/.SSH`, `~//.ssh`), since OpenCode patterns are case-sensitive and literal while the engine is not. Restricted roles also lose some commands that patterns cannot express, and unrestricted roles get only the literal `deny_always` patterns as a best-effort floor that quoting or wrappers can get around. Protected paths are exported as text patterns (`~/`, `$HOME/`, `${HOME}/` and absolute forms); restricted roles additionally deny any command that mentions the home-relative name of a protected path (for example `.ssh`), which over-denies on purpose.
+- Protected paths are checked on the command text only. There is no symlink resolution, and a path held in a variable other than `HOME`, built by a command substitution, or passed through `xargs` is not seen. Programs that read those directories by themselves (`ssh`, `aws`, `gh`, `git` over SSH) are not blocked. Over-denials are expected: a command that merely mentions a protected path in text, such as a commit message or a search pattern containing `~/.ssh`, is denied, and so is a remote path such as `host:~/.ssh/authorized_keys`.
 - A command on a parent of a protected path is not blocked: `grep -r x ~`, `rg foo ~` or `tar czf home.tgz ~` can still read inside it.
 - Relative paths are resolved against the working directory the harness reports and against `cd` and `pushd` targets in the same command. When the working directory is the home directory, a relative word such as `.ssh` is denied in any position.
 - A role that allows `*` and is not exempt still allows a command that cannot be parsed, because no path can be collected from it.

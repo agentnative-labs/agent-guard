@@ -28,7 +28,7 @@ func TestPiDecisions(t *testing.T) {
 		stderr  string
 	}{
 		{"allowed", `{"command":"ls","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitAllow, ""},
-		{"denied", `{"command":"rm -rf x","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitBlock, "agent-guard: blocked for agent explorer (role readonly)\n"},
+		{"denied", `{"command":"rm -rf x","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitBlock, "agent-guard: policy decision, blocked for agent explorer (role readonly)\n"},
 		{"no agent is the default role", `{"command":"rm -rf x"}`, nil, hook.ExitAllow, ""},
 		{"empty command", `{"command":""}`, nil, hook.ExitAllow, ""},
 		{"blank command", `{"command":" \t\n","agent":"explorer"}`, nil, hook.ExitAllow, ""},
@@ -58,7 +58,7 @@ func TestGenericContract(t *testing.T) {
 		stderr  string
 	}{
 		{"allow", `{"command":"ls","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitAllow, ""},
-		{"deny with reason", `{"command":"rm -rf x","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitBlock, "agent-guard: blocked for agent explorer (role readonly)\n"},
+		{"deny with reason", `{"command":"rm -rf x","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitBlock, "agent-guard: policy decision, blocked for agent explorer (role readonly)\n"},
 		{"agent from payload wins over --agent", `{"command":"rm x","agent":"someone"}`, []string{agentFlag, "explorer"}, hook.ExitAllow, ""},
 		{"--agent fallback", `{"command":"rm x"}`, []string{agentFlag, "explorer"}, hook.ExitBlock, "for agent explorer"},
 		{"missing command", `{"cwd":"/tmp"}`, nil, hook.ExitBlock, guardFailure + "invalid hook payload: command is required"},
@@ -105,7 +105,7 @@ func TestPiFailClosed(t *testing.T) {
 	} {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(stdin, hook.HarnessPi)
-		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) {
+		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
 			t.Errorf("%q: exit %d stdout %q stderr %q", stdin, code, out, errOut)
 		}
 	}

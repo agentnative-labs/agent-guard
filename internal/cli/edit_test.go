@@ -181,6 +181,36 @@ func TestEditRejectsUnbalancedQuotes(t *testing.T) {
 	}
 }
 
+func TestEditExpandsTildeInProgram(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path, f := editSetup(t, policyYAML, "", "~/bin/nvim -n")
+	f.onRun = writeFile(t)(validPolicy)
+	if code, _, errOut := run("edit"); code != cli.ExitOK {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if want := []string{filepath.Join(home, "bin", "nvim"), "-n", path}; !slices.Equal(f.argv, want) {
+		t.Errorf("argv %q, want %q", f.argv, want)
+	}
+}
+
+func TestEditRejectsUnexpandableTilde(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, editor := range []string{"~other/bin/vim", "~"} {
+		_, f := editSetup(t, policyYAML, "", editor)
+		code, _, errOut := run("edit")
+		if code != cli.ExitError || f.argv != nil || !strings.Contains(errOut, "EDITOR") {
+			t.Errorf("%q: got %d %q, editor ran: %v", editor, code, errOut, f.argv)
+		}
+	}
+	_, f := editSetup(t, policyYAML, "", "~/bin/nvim")
+	t.Setenv("HOME", "")
+	code, _, errOut := run("edit")
+	if code != cli.ExitError || f.argv != nil || !strings.Contains(errOut, "home directory is unknown") {
+		t.Errorf("unknown home: got %d %q, editor ran: %v", code, errOut, f.argv)
+	}
+}
+
 func TestEditRejectsShellMetacharacters(t *testing.T) {
 	_, f := editSetup(t, policyYAML, "", "vim; rm x")
 	code, _, _ := run("edit")

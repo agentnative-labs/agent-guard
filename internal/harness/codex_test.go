@@ -16,7 +16,7 @@ import (
 
 const (
 	codexHooksName = "hooks.json"
-	codexBare      = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Codex settings.' >&2; exit 2; }; exec agent-guard hook codex"
+	codexBare      = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard fallback, printed only if the binary is missing: agent-guard on PATH not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the Codex settings.' >&2; exit 2; }; exec agent-guard hook codex"
 	checkFailOpen  = "hook failure"
 	checkTrust     = "hook trust"
 	codexCommandAt = "hooks.PreToolUse.0.hooks.0.command"
@@ -171,6 +171,25 @@ func TestCodexInstallWithoutAgentKeepsInstalledAgent(t *testing.T) {
 	h.runCodex(t, "", false)
 	if p := h.runCodex(t, "", true); p.Agent != "" || gjson.Get(h.readCodex(t), codexCommandAt).String() != codexBare {
 		t.Errorf("a fresh install after uninstall has no agent: %+v", p)
+	}
+}
+
+func TestCodexInstallWithoutAgentUpdatesPreviousMessageKeepingAgent(t *testing.T) {
+	const agentSuffix = " --agent reviewer"
+	previous := strings.NewReplacer("hook claude", "hook codex", "the Claude Code settings", "the Codex settings").Replace(previousMessageCommand) + agentSuffix
+	h := newHost(t)
+	h.writeFile(t, h.codexFile(), `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":`+mustJSON(t, previous)+`,"timeout":10}]}]}}`, 0o644)
+	planned, err := codexHarness(t, "").PlanInstall(h.env)
+	if err != nil || planned.Change != harness.ChangeUpdate {
+		t.Fatalf("plan %+v %v", planned, err)
+	}
+	p := h.runCodex(t, "", true)
+	cmd := gjson.Get(h.readCodex(t), codexCommandAt).String()
+	if p.Change != harness.ChangeUpdate || cmd != codexBare+agentSuffix || !strings.HasSuffix(cmd, "hook codex"+agentSuffix) || cmd == previous {
+		t.Errorf("plan %+v command %q", p, cmd)
+	}
+	if again, _ := codexHarness(t, "").PlanInstall(h.env); again.Change != harness.ChangeNone {
+		t.Errorf("second install must be a no-op: %+v", again)
 	}
 }
 

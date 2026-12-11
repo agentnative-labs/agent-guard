@@ -201,7 +201,7 @@ func diagnoseSample(env Env, command string, payloadOf samplePayload, add addChe
 		add(checkSample, StatusFail, "the hook could not start: %v", res.Err)
 	case res.ExitCode == hook.ExitAllow:
 		add(checkSample, StatusOK, "allowed %q", sampleCommand)
-	case res.ExitCode == hook.ExitBlock && strings.HasPrefix(res.Stderr, hook.BlockedPrefix):
+	case res.ExitCode == hook.ExitBlock && hook.HasPrefix(res.Stderr, hook.BlockedPrefix):
 		add(checkSample, StatusOK, "blocked %q by policy", sampleCommand)
 	default:
 		add(checkSample, StatusFail, "exit %d: %s", res.ExitCode, stderr)

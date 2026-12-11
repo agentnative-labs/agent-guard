@@ -24,8 +24,10 @@ const (
 	settingsName = "settings.json"
 	backupMark   = ".agent-guard-backup-"
 	legacyBare   = "agent-guard hook claude"
-	missingFmt   = "agent-guard: binary not found at %s, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings."
-	bareCommand  = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
+	missingFmt   = "agent-guard fallback, printed only if the binary is missing: %s not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings."
+	bareCommand  = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard fallback, printed only if the binary is missing: agent-guard on PATH not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
+	// previousMessageCommand is the wrapper as the version before the fallback wording change wrote it.
+	previousMessageCommand = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
 	// echoCommand is the wrapper as earlier versions wrote it.
 	echoCommand = "command -v agent-guard >/dev/null 2>&1 || { echo 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
 )
