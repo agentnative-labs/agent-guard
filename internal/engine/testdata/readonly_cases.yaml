@@ -52,7 +52,7 @@ cases:
   - {command: "xargs -n1 -P4 cat", agent: explorer, expect: allow}
   - {command: "xargs -I {} ls {}", agent: explorer, expect: allow}
   - {command: "xargs", agent: explorer, expect: allow}
-  - {command: "xargs git log --oneline", agent: explorer, expect: allow}
+  - {command: "xargs git log --oneline", agent: explorer, expect: deny}
   # Ported: literal backtick inside single quotes
   - {command: "rg -n 'a|^\\| *`?auth' f", agent: explorer, expect: allow}
 
@@ -270,4 +270,29 @@ cases:
   - {command: "echo a.txt | xargs -I {} cat {}", agent: explorer, expect: allow}
   - {command: "echo git | xargs -I {} command -v {}", agent: explorer, expect: allow}
   - {command: "echo foo | xargs -I {} grep -r file -e {}", agent: explorer, expect: allow}
-  - {command: "echo HEAD | xargs -I {} git show {}", agent: explorer, expect: allow}
+  - {command: "echo HEAD | xargs -I {} git show {}", agent: explorer, expect: deny}
+  # xargs never runs a rule-governed command
+  - {command: "echo \"-o /tmp/x\" | xargs sort file", agent: explorer, expect: deny}
+  - {command: "echo --output=/tmp/x | xargs git log", agent: explorer, expect: deny}
+  - {command: "echo HEAD | xargs git show", agent: explorer, expect: deny}
+  - {command: "echo \"rm -rf x\" | xargs xargs", agent: explorer, expect: deny}
+  - {command: "echo x | xargs xargs -n 1", agent: explorer, expect: deny}
+  - {command: "fd -e go | xargs rg foo", agent: explorer, expect: deny}
+  - {command: "echo a | xargs uniq", agent: explorer, expect: deny}
+  - {command: "echo a.yaml | xargs yq .", agent: explorer, expect: deny}
+  - {command: "echo a | xargs file", agent: explorer, expect: deny}
+  - {command: "echo a | xargs fd", agent: explorer, expect: deny}
+  - {command: "echo a.go | xargs -I {} rg foo {}", agent: explorer, expect: deny}
+  - {command: "echo a.txt | xargs cat", agent: explorer, expect: allow}
+  - {command: "echo a.txt | xargs wc -l", agent: explorer, expect: allow}
+  - {command: "echo foo | xargs grep -r -e", agent: explorer, expect: allow}
+  - {command: "echo a | xargs", agent: explorer, expect: allow}
+  # git stash read forms
+  - {command: "git stash list", agent: explorer, expect: allow}
+  - {command: "git stash show", agent: explorer, expect: allow}
+  - {command: "git stash", agent: explorer, expect: deny}
+  - {command: "git stash pop", agent: explorer, expect: deny}
+  - {command: "git stash list --output=x", agent: explorer, expect: deny}
+  - {command: "git stash list -- --output=x", agent: explorer, expect: deny}
+  - {command: "echo list | xargs git stash", agent: explorer, expect: deny}
+  - {command: "echo x | xargs git stash list", agent: explorer, expect: deny}

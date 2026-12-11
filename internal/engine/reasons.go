@@ -28,6 +28,15 @@ func reasonDenyAlways(e policy.Entry) (string, string) {
 	return fmt.Sprintf("matches the deny_always entry %q (%s)", e.Text, e.Layer), guidanceFloor
 }
 
+// The xargs rule prefixes the next two reasons with "the command run by xargs is denied: ".
+func reasonDenyExtension(e policy.Entry) (string, string) {
+	return fmt.Sprintf("operands added from stdin could turn it into the denied form %q (%s)", e.Text, e.Layer), guidance
+}
+
+func reasonRuleUnseenOperands(name string) (string, string) {
+	return fmt.Sprintf("%q is only allowed in the forms its rule checks, and operands added from stdin cannot be checked", name), guidance
+}
+
 func reasonProtectedPath(p policy.ProtectedPath) (string, string) {
 	return fmt.Sprintf("the command touches a protected path (%s protected_paths %s)", p.Layer, p.Text), guidanceProtected
 }

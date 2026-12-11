@@ -28,7 +28,8 @@ const (
 
 // Context carries engine callbacks so rules can delegate without importing the engine.
 type Context struct {
-	// DecideInner decides a command line with the role under evaluation.
+	// DecideInner decides a command line with the role under evaluation, as a command that will receive further
+	// operands the engine cannot see.
 	DecideInner func(argv []shell.Word) (allowed bool, reason string)
 }
 

@@ -93,6 +93,11 @@ func (ev *evaluator) wildcardLayer() policy.Layer {
 }
 
 func (ev *evaluator) command(cmd shell.Command) Explanation {
+	return ev.decide(cmd, false)
+}
+
+// decide with unseenOperands decides a command that will receive further operands the engine cannot see (from xargs).
+func (ev *evaluator) decide(cmd shell.Command, unseenOperands bool) Explanation {
 	denied := func(cause, advice string) Explanation {
 		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictDenied, Reason: cause, Advice: advice}
 	}
@@ -112,6 +117,11 @@ func (ev *evaluator) command(cmd shell.Command) Explanation {
 		if isDeny {
 			return denied(reasonDenyEntry(winner))
 		}
+		if unseenOperands {
+			if entry, ok := ev.extendingDeny(argv, candidate{entry: winner}); ok {
+				return denied(reasonDenyExtension(entry))
+			}
+		}
 		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictAllowed, Layer: winner.Layer, Matched: winner.Text}
 	}
 
@@ -120,6 +130,10 @@ func (ev *evaluator) command(cmd shell.Command) Explanation {
 		fn, registered := rules.Lookup(ref.Name)
 		if !registered {
 			return denied(reasonUnknownRule(ref.Name), "")
+		}
+		// A rule checks only the words it sees; the operands xargs appends would bypass it.
+		if unseenOperands {
+			return denied(reasonRuleUnseenOperands(name))
 		}
 		// The rule gets only the inner cause; the inner advice stays here so the hook can print it once.
 		var innerAdvice []string
@@ -144,8 +158,24 @@ func (ev *evaluator) decideInner(argv []shell.Word) (bool, string, []string) {
 	for i, w := range argv {
 		texts[i] = w.Text
 	}
-	x := ev.command(shell.Command{Words: argv, Source: strings.Join(texts, " ")})
+	x := ev.decide(shell.Command{Words: argv, Source: strings.Join(texts, " ")}, true)
 	return x.Verdict == VerdictAllowed, x.Reason, x.AdviceLines()
+}
+
+// extendingDeny returns a deny_always entry, or a deny entry outranking the winning allow, that appended operands could make match.
+func (ev *evaluator) extendingDeny(argv []string, allow candidate) (policy.Entry, bool) {
+	normalized := normalizeGit(argv)
+	for _, e := range ev.policy.DenyAlways {
+		if e.Extends(argv) || e.Extends(normalized) {
+			return e, true
+		}
+	}
+	for _, e := range ev.role.Deny {
+		if (e.Extends(argv) || e.Extends(normalized)) && (candidate{entry: e, deny: true}).outranks(allow) {
+			return e, true
+		}
+	}
+	return policy.Entry{}, false
 }
 
 // candidate is an allow or deny entry that matched a command.

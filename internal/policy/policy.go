@@ -35,11 +35,25 @@ func (e Entry) Matches(argv []string) bool {
 	if e.IsWildcard() {
 		return true
 	}
-	if len(e.Tokens) > len(argv) {
+	return tokensPrefix(e.Tokens, argv)
+}
+
+// Extends reports whether argv is a proper token prefix of the entry, so appending words to argv could make it match.
+// A wildcard already matches every argv and never extends one.
+func (e Entry) Extends(argv []string) bool {
+	if e.IsWildcard() || len(e.Tokens) <= len(argv) {
 		return false
 	}
-	for i, tok := range e.Tokens {
-		if argv[i] != tok {
+	return tokensPrefix(argv, e.Tokens)
+}
+
+// tokensPrefix reports whether prefix is a token prefix of words.
+func tokensPrefix(prefix, words []string) bool {
+	if len(prefix) > len(words) {
+		return false
+	}
+	for i, tok := range prefix {
+		if words[i] != tok {
 			return false
 		}
 	}

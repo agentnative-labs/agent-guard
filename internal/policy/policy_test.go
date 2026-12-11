@@ -190,6 +190,31 @@ func TestEntryMatching(t *testing.T) {
 	}
 }
 
+func TestEntryExtends(t *testing.T) {
+	entry := policy.Entry{Text: "git stash pop", Tokens: []string{"git", "stash", "pop"}}
+	wildcard := policy.Entry{Text: policy.Wildcard, Tokens: []string{policy.Wildcard}}
+	tests := []struct {
+		name  string
+		entry policy.Entry
+		argv  []string
+		want  bool
+	}{
+		{"prefix shorter than entry", entry, []string{"git", "stash"}, true},
+		{"one token", entry, []string{"git"}, true},
+		{"equal length", entry, []string{"git", "stash", "pop"}, false},
+		{"longer", entry, []string{"git", "stash", "pop", "x"}, false},
+		{"mismatching token", entry, []string{"git", "log"}, false},
+		{"empty argv is a prefix of every entry", entry, nil, true},
+		{"wildcard already matches", wildcard, []string{"git"}, false},
+		{"wildcard with empty argv", wildcard, nil, false},
+	}
+	for _, tt := range tests {
+		if got := tt.entry.Extends(tt.argv); got != tt.want {
+			t.Errorf("%s: Extends(%q) = %v, want %v", tt.name, tt.argv, got, tt.want)
+		}
+	}
+}
+
 func TestLoadFrom(t *testing.T) {
 	dir := t.TempDir()
 

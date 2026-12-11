@@ -65,7 +65,7 @@ const (
 const constructChars = ">`;&|\n("
 
 // Subcommands the read-only git rule allows without looking at their arguments, apart from --output.
-var gitPlainSubcommands = []string{"status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "merge-base"}
+var gitPlainSubcommands = []string{"status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "merge-base", "stash list", "stash show"}
 
 // Whole-string forms of the subcommands with their own sub-rules; each is allowed by the engine and has no wildcard to widen it.
 var gitExactForms = []string{
