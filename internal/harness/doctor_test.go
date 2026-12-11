@@ -17,6 +17,7 @@ const (
 	checkEntry     = "hook entry"
 	checkOnFailure = "onFailure"
 	checkCommand   = "command"
+	checkHookForm  = "hook command form"
 	checkVersion   = "claude version"
 	checkPolicy    = "policy"
 	checkSample    = "sample decision"

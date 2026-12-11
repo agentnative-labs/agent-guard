@@ -109,5 +109,10 @@ func shellQuote(s string) string {
 	if s != "" && !strings.ContainsFunc(s, needsQuote) {
 		return s
 	}
+	return singleQuoted(s)
+}
+
+// singleQuoted wraps s in single quotes whatever it contains.
+func singleQuoted(s string) string {
 	return string(singleQuote) + strings.ReplaceAll(s, string(singleQuote), quoteEscape) + string(singleQuote)
 }

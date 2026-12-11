@@ -36,6 +36,8 @@ func newClaudeHost(t *testing.T) *claudeHost {
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
 	t.Setenv("CLAUDE_CONFIG_DIR", h.cfg)
+	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi-agent"))
 	if err := os.MkdirAll(h.cfg, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +162,8 @@ func TestInstallPrint(t *testing.T) {
 		t.Fatalf("shape: %s", out)
 	}
 	e := g[0].Hooks[0]
-	if e.Type != "command" || e.Command != "agent-guard hook claude" || e.Timeout != 10 || e.OnFailure != "block" {
+	wantCommand := "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
+	if e.Type != "command" || e.Command != wantCommand || e.Timeout != 10 || e.OnFailure != "block" {
 		t.Errorf("entry %+v", e)
 	}
 	for _, path := range []string{h.cfg, filepath.Join(h.root, "xdg")} {
@@ -416,6 +419,148 @@ func TestDoctorNothingDetected(t *testing.T) {
 	}
 	if h.exists() {
 		t.Error("doctor must not write")
+	}
+}
+
+func (h *claudeHost) codexFile() string {
+	return filepath.Join(h.root, "codex-home", "hooks.json")
+}
+
+func (h *claudeHost) piFile() string {
+	return filepath.Join(h.root, "pi-agent", "extensions", "agent-guard", "index.ts")
+}
+
+// detectAll makes Codex and pi detected too, by their directories.
+func (h *claudeHost) detectAll(t *testing.T) {
+	t.Helper()
+	for _, dir := range []string{filepath.Dir(h.codexFile()), filepath.Join(h.root, "pi-agent")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDetectListsAllHarnesses(t *testing.T) {
+	h := newClaudeHost(t)
+	code, out, _ := run("detect")
+	for _, want := range []string{"claude: found", "codex: not found", "pi: not found", h.codexFile(), h.piFile()} {
+		if code != cli.ExitOK || !strings.Contains(out, want) {
+			t.Errorf("exit %d out %q lacks %q", code, out, want)
+		}
+	}
+	h.detectAll(t)
+	if _, out, _ := run("detect", "--harness", "codex,pi"); !strings.Contains(out, "codex: found") || !strings.Contains(out, "pi: found") || strings.Contains(out, "claude") {
+		t.Errorf("out %q", out)
+	}
+}
+
+func TestInstallAgentFlag(t *testing.T) {
+	h := newClaudeHost(t)
+	h.detectAll(t)
+	for _, bad := range []string{"a b", "x;y", "$(id)"} {
+		if code, _, errOut := run("install", "--yes", "--agent", bad); code != cli.ExitError || !strings.Contains(errOut, "invalid agent name") {
+			t.Errorf("%q: exit %d stderr %q", bad, code, errOut)
+		}
+	}
+	if h.exists() {
+		t.Error("an invalid agent name must write nothing")
+	}
+
+	code, out, errOut := run("install", "--yes", "--agent", "implementer")
+	if code != cli.ExitOK {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	for _, want := range []string{"claude: --agent ignored", "pi: --agent ignored"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr %q lacks %q", errOut, want)
+		}
+	}
+	if strings.Contains(errOut, "codex: --agent ignored") {
+		t.Errorf("codex takes --agent: %q", errOut)
+	}
+	for _, want := range []string{"codex: note: Codex runs a hook only after it is reviewed and trusted with /hooks", "pi: note: run /reload in pi", "add extension: " + h.piFile(), "wrote " + h.piFile() + "\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout %q lacks %q", out, want)
+		}
+	}
+	if strings.Contains(out, "claude: note") {
+		t.Errorf("claude has no note: %q", out)
+	}
+	codex, err := os.ReadFile(h.codexFile())
+	if err != nil || !strings.HasSuffix(gjsonCommand(t, codex), "exec agent-guard hook codex --agent implementer") {
+		t.Errorf("codex hooks %s %v", codex, err)
+	}
+	if strings.Contains(h.read(t), "--agent") {
+		t.Errorf("claude must not get --agent: %s", h.read(t))
+	}
+
+	code, out, _ = run("install", "--yes", "--harness", "codex", "--agent", "reviewer")
+	if code != cli.ExitOK || !strings.Contains(out, "update hook") || !strings.Contains(out, "codex: note") {
+		t.Errorf("agent change: exit %d out %q", code, out)
+	}
+	code, out, _ = run("install", "--yes", "--harness", "codex", "--agent", "reviewer")
+	if code != cli.ExitOK || !strings.Contains(out, "already installed") || strings.Contains(out, "note") {
+		t.Errorf("idempotent: exit %d out %q", code, out)
+	}
+}
+
+func gjsonCommand(t *testing.T, data []byte) string {
+	t.Helper()
+	var doc struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Hooks []struct{ Command string }
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &doc); err != nil || len(doc.Hooks.PreToolUse) != 1 || len(doc.Hooks.PreToolUse[0].Hooks) != 1 {
+		t.Fatalf("shape %s: %v", data, err)
+	}
+	return doc.Hooks.PreToolUse[0].Hooks[0].Command
+}
+
+func TestInstallPrintPi(t *testing.T) {
+	h := newClaudeHost(t)
+	code, out, errOut := run("install", "--print", "--harness", "pi")
+	if code != cli.ExitOK || !strings.HasPrefix(out, "// agent-guard pi extension.") || !strings.Contains(out, `pi.on("tool_call"`) || errOut != "" {
+		t.Errorf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+	if _, err := os.Stat(h.piFile()); !os.IsNotExist(err) {
+		t.Error("--print must not write")
+	}
+}
+
+func TestUninstallPiAndCodex(t *testing.T) {
+	h := newClaudeHost(t)
+	h.detectAll(t)
+	if code, _, errOut := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatalf("install: %q", errOut)
+	}
+	code, out, _ := run("uninstall", "--yes", "--harness", "pi,codex")
+	for _, want := range []string{"remove extension: " + h.piFile(), "removed " + h.piFile(), "pi: note: run /reload", "remove hook"} {
+		if code != cli.ExitOK || !strings.Contains(out, want) {
+			t.Errorf("exit %d out %q lacks %q", code, out, want)
+		}
+	}
+	if strings.Contains(out, "codex: note") {
+		t.Errorf("no trust note on uninstall: %q", out)
+	}
+	if _, err := os.Stat(filepath.Dir(h.piFile())); !os.IsNotExist(err) {
+		t.Errorf("extension directory left: %v", err)
+	}
+}
+
+func TestDoctorAllHarnesses(t *testing.T) {
+	h := newClaudeHost(t)
+	h.detectAll(t)
+	if code, _, errOut := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatalf("install: %q", errOut)
+	}
+	code, out, _ := run("doctor")
+	for _, want := range []string{"codex: hook trust", "codex: hook failure", "pi: extension loaded", "pi: sample decision", "codex: sample decision", "0 fail"} {
+		if code != cli.ExitOK || !strings.Contains(out, want) {
+			t.Errorf("exit %d out %q lacks %q", code, out, want)
+		}
 	}
 }
 

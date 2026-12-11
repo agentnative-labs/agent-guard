@@ -2,7 +2,6 @@ package hook
 
 import (
 	"bytes"
-	"io"
 	"strings"
 	"testing"
 )
@@ -10,7 +9,7 @@ import (
 const panicHarness = "panicking"
 
 func TestRunRecoversFromAdapterPanic(t *testing.T) {
-	adapters[panicHarness] = func(io.Reader, io.Writer, io.Writer) int { panic("boom") }
+	adapters[panicHarness] = func([]byte) (request, bool, error) { panic("boom") }
 	t.Cleanup(func() { delete(adapters, panicHarness) })
 
 	var out, errOut bytes.Buffer

@@ -1,0 +1,1 @@
+{"session_id":"019a0000-0000-7000-8000-000000000001","cwd":"/home/user/my-project","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"call_4","tool_input":{"command":["rm","-rf","my dir; ls"]},"permission_mode":"default"}

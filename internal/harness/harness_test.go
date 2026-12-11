@@ -3,6 +3,7 @@ package harness_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,10 +23,19 @@ const (
 	guardName    = "agent-guard"
 	settingsName = "settings.json"
 	backupMark   = ".agent-guard-backup-"
-	bareCommand  = "agent-guard hook claude"
+	legacyBare   = "agent-guard hook claude"
+	missingFmt   = "agent-guard: binary not found at %s, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings."
+	bareCommand  = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
+	// echoCommand is the wrapper as earlier versions wrote it.
+	echoCommand = "command -v agent-guard >/dev/null 2>&1 || { echo 'agent-guard: binary not found at agent-guard on PATH, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
 )
 
-// host is a sandbox: HOME, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR all point inside a temp directory.
+// absoluteCommand is the wrapper for a path that needs no quoting.
+func absoluteCommand(path string) string {
+	return "[ -x " + path + " ] || { printf '%s\\n' '" + fmt.Sprintf(missingFmt, path) + "' >&2; exit 2; }; exec " + path + " hook claude"
+}
+
+// host is a sandbox: HOME, XDG_CONFIG_HOME, CLAUDE_CONFIG_DIR, CODEX_HOME and PI_CODING_AGENT_DIR all point inside a temp directory.
 type host struct {
 	root     string
 	cfg      string
@@ -47,6 +57,8 @@ func newHost(t *testing.T) *host {
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
 	t.Setenv("CLAUDE_CONFIG_DIR", h.cfg)
+	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi-agent"))
 
 	h.exe = filepath.Join(root, "bin", guardName)
 	h.writeFile(t, h.exe, "#!/bin/sh\n", 0o755)
@@ -211,7 +223,7 @@ func TestSelect(t *testing.T) {
 	if _, err := harness.Select([]string{"nope"}); err == nil || !strings.Contains(err.Error(), hook.HarnessClaude) {
 		t.Errorf("unknown name must list the supported ones: %v", err)
 	}
-	if hs, err := harness.Select(nil); err != nil || len(hs) != 1 {
+	if hs, err := harness.Select(nil); err != nil || len(hs) != len(harness.Names()) || len(hs) != 3 {
 		t.Errorf("default selects all: %v %v", hs, err)
 	}
 	if hs, err := harness.Select([]string{"claude", "claude"}); err != nil || len(hs) != 1 {
@@ -225,7 +237,7 @@ func TestSnippet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"agent-guard hook claude","timeout":10,"onFailure":"block"}]}]}}`
+	want := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":` + mustJSON(t, bareCommand) + `,"timeout":10,"onFailure":"block"}]}]}}`
 	sameJSON(t, s, want)
 	if !strings.Contains(s, "\n  ") {
 		t.Errorf("snippet must be indented: %q", s)
@@ -562,12 +574,12 @@ func TestHookCommandSelection(t *testing.T) {
 	other := filepath.Join(h.root, "other", guardName)
 	h.writeFile(t, other, "#!/bin/sh\n", 0o755)
 	h.env.LookPath = func(string) (string, error) { return other, nil }
-	if got := command(h); got != h.exe+" hook claude" {
+	if got := command(h); got != absoluteCommand(h.exe) {
 		t.Errorf("different file on PATH: %q", got)
 	}
 
 	h.env.LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
-	if got := command(h); got != h.exe+" hook claude" {
+	if got := command(h); got != absoluteCommand(h.exe) {
 		t.Errorf("not on PATH: %q", got)
 	}
 }
@@ -581,7 +593,7 @@ func TestPathWithSpaceIsQuotedAndRecognized(t *testing.T) {
 	h.run(t, true)
 
 	command := gjson.Get(h.read(t), "hooks.PreToolUse.0.hooks.0.command").String()
-	if !strings.HasPrefix(command, "'") || !strings.Contains(command, `'\''`) || !strings.HasSuffix(command, " hook claude") {
+	if !strings.HasPrefix(command, "[ -x '") || !strings.Contains(command, `'\''`) || !strings.HasSuffix(command, "' hook claude") {
 		t.Errorf("command %q", command)
 	}
 	if p, err := h.plan(t, true); err != nil || p.Change != harness.ChangeNone {
@@ -603,6 +615,11 @@ func TestOnlyExactOwnCommandsAreOwn(t *testing.T) {
 		"agent-guard check",
 		"agent-guard\nhook\nclaude",
 		"agent-guard\r\nhook claude",
+		"echo hi; exec agent-guard hook claude",
+		"[ -x /bin/true ] || exit 2; exec other-program hook claude",
+		"[ -x /bin/true ] || exit 2; exec agent-guard hook codex",
+		"true; exec agent-guard hook claude",
+		"exec agent-guard hook claude",
 	} {
 		h := newHost(t)
 		original := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":` + mustJSON(t, command) + `}]}]}}`
@@ -644,10 +661,11 @@ func TestInstallDecidesByMatcher(t *testing.T) {
 			}
 			var bashOwn int
 			for _, g := range groups {
-				if g.Get("matcher").String() == "Bash" && strings.Contains(g.Raw, bareCommand) {
+				hasOwn := g.Get("hooks.#(command==" + mustJSON(t, bareCommand) + ")").Exists()
+				if g.Get("matcher").String() == "Bash" && hasOwn {
 					bashOwn++
 				}
-				if g.Get("matcher").String() != "Bash" && strings.Contains(g.Raw, bareCommand) {
+				if g.Get("matcher").String() != "Bash" && hasOwn {
 					t.Errorf("own entry left under another matcher: %s", g.Raw)
 				}
 			}

@@ -2,28 +2,26 @@ package hook
 
 import (
 	"encoding/json"
-	"io"
 	"strings"
-
-	"github.com/semiherdogan/agent-guard/internal/engine"
 )
 
+// Claude Code and Codex share the PreToolUse payload keys.
 const (
-	claudeBashTool = "Bash"
+	bashTool = "Bash"
 
-	claudeKeyToolName  = "tool_name"
-	claudeKeyToolInput = "tool_input"
-	claudeKeyCwd       = "cwd"
-	claudeKeyAgentType = "agent_type"
-	claudeKeyCommand   = "command"
+	keyToolName  = "tool_name"
+	keyToolInput = "tool_input"
+	keyCwd       = "cwd"
+	keyAgentType = "agent_type"
+	keyCommand   = "command"
 )
 
 // ClaudeSamplePayload is a PreToolUse payload for a Bash command, as Claude Code sends it, with no agent identity.
 func ClaudeSamplePayload(cwd, command string) ([]byte, error) {
 	return json.Marshal(map[string]any{
-		claudeKeyToolName:  claudeBashTool,
-		claudeKeyToolInput: map[string]string{claudeKeyCommand: command},
-		claudeKeyCwd:       cwd,
+		keyToolName:  bashTool,
+		keyToolInput: map[string]string{keyCommand: command},
+		keyCwd:       cwd,
 	})
 }
 
@@ -40,46 +38,26 @@ func stringField(obj map[string]json.RawMessage, key string) (string, error) {
 	return s, nil
 }
 
-// runClaude never prints an allow decision, so the user's own permission prompts still apply.
-func runClaude(stdin io.Reader, _, stderr io.Writer) int {
-	data, err := io.ReadAll(stdin)
+func parseClaude(data []byte) (request, bool, error) {
+	top, err := decodeObject(data)
 	if err != nil {
-		failClosed(stderr, err.Error())
-		return ExitBlock
+		return request{}, false, err
 	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		failClosed(stderr, "invalid hook payload: "+err.Error())
-		return ExitBlock
-	}
-	var fields [3]string
-	for i, key := range []string{claudeKeyToolName, claudeKeyCwd, claudeKeyAgentType} {
-		if fields[i], err = stringField(top, key); err != nil {
-			failClosed(stderr, "invalid hook payload: "+key+": "+err.Error())
-			return ExitBlock
-		}
+	fields, err := stringFields(top, keyToolName, keyCwd, keyAgentType)
+	if err != nil {
+		return request{}, false, err
 	}
 	toolName, cwd, agentType := fields[0], fields[1], fields[2]
-	if toolName != claudeBashTool {
-		return ExitAllow
+	if toolName != bashTool {
+		return request{}, false, nil
 	}
 	var input map[string]json.RawMessage
-	if err := json.Unmarshal(top[claudeKeyToolInput], &input); err != nil {
-		return ExitAllow
+	if err := json.Unmarshal(top[keyToolInput], &input); err != nil {
+		return request{}, false, nil
 	}
-	command, err := stringField(input, claudeKeyCommand)
+	command, err := stringField(input, keyCommand)
 	if err != nil || strings.TrimSpace(command) == "" {
-		return ExitAllow
+		return request{}, false, nil
 	}
-
-	d, resolved, err := decide(request{agent: agentType, cwd: cwd, command: command})
-	if err != nil {
-		failClosed(stderr, err.Error())
-		return ExitBlock
-	}
-	if d.Verdict == engine.VerdictAllowed {
-		return ExitAllow
-	}
-	printf(stderr, "%s", blockReason(d, resolved.Repo))
-	return ExitBlock
+	return request{agent: agentType, cwd: cwd, command: command}, true, nil
 }

@@ -2,6 +2,9 @@
 package hook
 
 import (
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,7 +21,14 @@ const (
 	ExitBlock = 2
 )
 
-const HarnessClaude = "claude"
+const (
+	HarnessClaude = "claude"
+	HarnessCodex  = "codex"
+	HarnessPi     = "pi"
+)
+
+// AgentFlag names the agent identity used when the payload carries none.
+const AgentFlag = "agent"
 
 // Prefixes the hook writes to stderr when it blocks; doctor recognizes a working decision by them.
 const (
@@ -26,31 +36,107 @@ const (
 	FailurePrefix = "agent-guard: guard failure, command blocked"
 )
 
-// adapter reads one harness payload from stdin, decides, and returns the exit code.
-type adapter func(stdin io.Reader, stdout, stderr io.Writer) int
+const (
+	invalidPayload = "invalid hook payload: "
+	hookCommand    = "hook"
+)
 
-var adapters = map[string]adapter{
-	HarnessClaude: runClaude,
+// parser reduces one harness payload to a request; check false means there is no shell command to decide.
+type parser func(data []byte) (req request, check bool, err error)
+
+var adapters = map[string]parser{
+	HarnessClaude: parseClaude,
+	HarnessCodex:  parseCodex,
+	HarnessPi:     parsePi,
 }
 
-// Run executes `hook HARNESS`; every failure path blocks.
-func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+// Run executes `hook HARNESS [--agent NAME]`; every failure path blocks.
+func Run(args []string, stdin io.Reader, _, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
 			failClosed(stderr, fmt.Sprintf("panic: %v", r))
 			code = ExitBlock
 		}
 	}()
-	if len(args) != 1 {
-		failClosed(stderr, fmt.Sprintf("hook expects exactly one HARNESS, supported: %s", supported()))
+	if len(args) == 0 {
+		failClosed(stderr, fmt.Sprintf("hook expects HARNESS [--%s NAME], supported: %s", AgentFlag, supported()))
 		return ExitBlock
 	}
-	run, ok := adapters[args[0]]
+	parse, ok := adapters[args[0]]
 	if !ok {
 		failClosed(stderr, fmt.Sprintf("unknown harness %q, supported: %s", args[0], supported()))
 		return ExitBlock
 	}
-	return run(stdin, stdout, stderr)
+	fallbackAgent, err := parseAgentFlag(args[1:])
+	if err != nil {
+		failClosed(stderr, fmt.Sprintf("%v; usage: hook HARNESS [--%s NAME], supported: %s", err, AgentFlag, supported()))
+		return ExitBlock
+	}
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		failClosed(stderr, err.Error())
+		return ExitBlock
+	}
+	req, check, err := parse(data)
+	if err != nil {
+		failClosed(stderr, err.Error())
+		return ExitBlock
+	}
+	if !check {
+		return ExitAllow
+	}
+	if req.agent == "" {
+		req.agent = fallbackAgent
+	}
+	return decideAndReport(req, stderr)
+}
+
+func parseAgentFlag(args []string) (string, error) {
+	fs := flag.NewFlagSet(hookCommand, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	agent := fs.String(AgentFlag, "", "")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if fs.NArg() != 0 {
+		return "", fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	return *agent, nil
+}
+
+// decideAndReport never prints an allow decision, so the harness's own permission prompts still apply.
+func decideAndReport(req request, stderr io.Writer) int {
+	d, resolved, err := decide(req)
+	if err != nil {
+		failClosed(stderr, err.Error())
+		return ExitBlock
+	}
+	if d.Verdict == engine.VerdictAllowed {
+		return ExitAllow
+	}
+	printf(stderr, "%s", blockReason(d, resolved.Repo))
+	return ExitBlock
+}
+
+// decodeObject reads the top-level payload object; JSON null decodes to an empty map.
+func decodeObject(data []byte) (map[string]json.RawMessage, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, errors.New(invalidPayload + err.Error())
+	}
+	return top, nil
+}
+
+// stringFields reads several exact keys with stringField.
+func stringFields(obj map[string]json.RawMessage, keys ...string) ([]string, error) {
+	out := make([]string, len(keys))
+	for i, key := range keys {
+		var err error
+		if out[i], err = stringField(obj, key); err != nil {
+			return nil, errors.New(invalidPayload + key + ": " + err.Error())
+		}
+	}
+	return out, nil
 }
 
 // request is what a harness payload reduces to.

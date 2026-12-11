@@ -32,12 +32,15 @@ func (p Plan) Apply(now time.Time) (string, error) {
 	if err := p.checkUnchanged(); err != nil {
 		return "", err
 	}
+	if p.DeletesFile {
+		return "", p.deleteFile()
+	}
 	dir := filepath.Dir(p.Target)
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return "", err
 	}
 	var backup string
-	if !p.Created {
+	if !p.Created && !p.SkipsBackup {
 		var err error
 		if backup, err = p.writeBackup(now); err != nil {
 			return "", err
@@ -59,6 +62,19 @@ func (p Plan) checkUnchanged() error {
 		return fmt.Errorf("%s: %w", p.Path, ErrChanged)
 	}
 	return nil
+}
+
+// deleteFile removes Path itself, so a symbolic link goes but its target stays, and then its directory when that is left empty.
+func (p Plan) deleteFile() error {
+	if err := os.Remove(p.Path); err != nil {
+		return err
+	}
+	dir := filepath.Dir(p.Path)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) > 0 {
+		return err
+	}
+	return os.Remove(dir)
 }
 
 func (p Plan) writeBackup(now time.Time) (string, error) {

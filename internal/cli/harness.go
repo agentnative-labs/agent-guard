@@ -2,6 +2,7 @@ package cli
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"slices"
 
@@ -13,11 +14,13 @@ const (
 	flagHarness = "harness"
 	flagYes     = "yes"
 	flagPrint   = "print"
+	flagAgent   = "agent"
 
 	applyPrompt = "Apply these changes? [y/N] "
 
-	removeLabelUninstall = "remove hook"
-	removeLabelInstall   = "remove misplaced or duplicate hook"
+	removeLabelUninstallFmt = "remove %s"
+	removeLabelInstallFmt   = "remove misplaced or duplicate %s"
+	noAgentLabel            = "none (the default role applies)"
 )
 
 // newHarnessEnv is a variable so tests can replace the host.
@@ -27,9 +30,10 @@ type harnessFlags struct {
 	names []string
 	yes   bool
 	print bool
+	agent string
 }
 
-// parseHarnessFlags reads the flags a harness command accepts; yes and print are only registered when asked for.
+// parseHarnessFlags reads the flags a harness command accepts; yes is only registered when asked for, print and agent together for install.
 func parseHarnessFlags(name string, args []string, stderr io.Writer, withYes, withPrint bool) (harnessFlags, []harness.Harness, bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -40,6 +44,7 @@ func parseHarnessFlags(name string, args []string, stderr io.Writer, withYes, wi
 	}
 	if withPrint {
 		fs.BoolVar(&f.print, flagPrint, false, "print the snippet instead of writing it")
+		fs.StringVar(&f.agent, flagAgent, "", "role identity for harnesses without agent identity (codex)")
 	}
 	if err := fs.Parse(args); err != nil {
 		return f, nil, false
@@ -55,6 +60,27 @@ func parseHarnessFlags(name string, args []string, stderr io.Writer, withYes, wi
 		return f, nil, false
 	}
 	return f, selected, true
+}
+
+// withAgent bakes the --agent value into the harnesses that need it and notes the ones that ignore it.
+func withAgent(selected []harness.Harness, agent string, stderr io.Writer) ([]harness.Harness, bool) {
+	if agent == "" {
+		return selected, true
+	}
+	if err := harness.ValidateAgentName(agent); err != nil {
+		printf(stderr, "%s: %v\n", cmdInstall, err)
+		return nil, false
+	}
+	out := make([]harness.Harness, len(selected))
+	for i, h := range selected {
+		if h.WithAgent == nil {
+			printf(stderr, "%s: %s: --%s ignored, %s has its own agent identity\n", cmdInstall, h.Name, flagAgent, h.Name)
+			out[i] = h
+			continue
+		}
+		out[i] = h.WithAgent(agent)
+	}
+	return out, true
 }
 
 // detected keeps the selected harnesses that are present and says so for the others.
@@ -90,6 +116,9 @@ func runDetect(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	f, selected, ok := parseHarnessFlags(cmdInstall, args, stderr, true, true)
 	if !ok {
+		return ExitError
+	}
+	if selected, ok = withAgent(selected, f.agent, stderr); !ok {
 		return ExitError
 	}
 	env := newHarnessEnv()
@@ -179,11 +208,18 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 			printf(stderr, "%s: %s: %v\n", cmd, p.Harness, err)
 			return ExitError
 		}
-		printf(stdout, "wrote %s\n", p.Path)
-		if backup == "" {
-			printf(stdout, "backup: none (new file)\n")
-		} else {
-			printf(stdout, "backup: %s\n", backup)
+		switch {
+		case p.DeletesFile:
+			printf(stdout, "removed %s\n", p.Path)
+		case p.SkipsBackup:
+			printf(stdout, "wrote %s\n", p.Path)
+		case backup == "":
+			printf(stdout, "wrote %s\nbackup: none (new file)\n", p.Path)
+		default:
+			printf(stdout, "wrote %s\nbackup: %s\n", p.Path, backup)
+		}
+		if p.Note != "" {
+			printf(stdout, "%s: note: %s\n", p.Harness, p.Note)
 		}
 	}
 	return ExitOK
@@ -195,21 +231,31 @@ func describePlan(w io.Writer, p harness.Plan, noChange string) {
 	} else {
 		printf(w, "%s: %s\n", p.Harness, p.Path)
 	}
+	if p.UsesAgent {
+		agent := p.Agent
+		if agent == "" {
+			agent = noAgentLabel
+		}
+		printf(w, "  agent: %s\n", agent)
+	}
 	switch p.Change {
 	case harness.ChangeNone:
 		printf(w, "  %s\n", noChange)
 		return
 	case harness.ChangeAdd:
-		printf(w, "  add hook: %s\n", p.New)
+		printf(w, "  add %s: %s\n", p.Item, p.New)
 	case harness.ChangeUpdate:
-		if p.Old != p.New {
-			printf(w, "  update hook:\n    old: %s\n    new: %s\n", p.Old, p.New)
+		switch {
+		case p.Old != p.New:
+			printf(w, "  update %s:\n    old: %s\n    new: %s\n", p.Item, p.Old, p.New)
+		case len(p.Removed) == 0:
+			printf(w, "  update %s: %s\n", p.Item, p.New)
 		}
 	case harness.ChangeRemove:
 	}
-	removeLabel := removeLabelUninstall
+	removeLabel := fmt.Sprintf(removeLabelUninstallFmt, p.Item)
 	if p.Change != harness.ChangeRemove {
-		removeLabel = removeLabelInstall
+		removeLabel = fmt.Sprintf(removeLabelInstallFmt, p.Item)
 	}
 	for _, r := range p.Removed {
 		printf(w, "  %s: %s\n", removeLabel, r)

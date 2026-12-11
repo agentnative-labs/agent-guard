@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/semiherdogan/agent-guard/internal/fsread"
 	"github.com/semiherdogan/agent-guard/internal/hook"
@@ -19,8 +20,26 @@ const (
 	localDirName      = ".local"
 	binDirName        = "bin"
 
+	claudeDisplay     = "Claude Code"
+
 	guardBinary    = "agent-guard"
 	hookSubcommand = "hook"
+	agentFlagWord  = "--" + hook.AgentFlag
+
+	// The hook command is `<guard> || { printf '%s\n' <message> >&2; exit 2; }; exec <program> hook <harness> [--agent NAME]`.
+	execSeparator     = "; exec "
+	guardPathPrefix   = "[ -x "
+	guardPathSuffix   = " ]"
+	guardBarePrefix   = "command -v "
+	guardBareSuffix   = " >/dev/null 2>&1"
+	guardBare         = guardBarePrefix + guardBinary + guardBareSuffix
+	guardOr           = " || { "
+	guardFailureEnd   = " >&2; exit %d; }"
+	printLine         = `printf '%s\n'`
+	legacyEcho        = "echo"
+	wordSeparator     = " "
+	onPathSuffix      = " on PATH"
+	missingMessageFmt = "agent-guard: binary not found at %s, so every shell command is blocked. Do not retry. Tell the user to reinstall agent-guard or remove its hook from the %s settings."
 
 	maxSettingsSize int64 = 8 << 20
 
@@ -30,12 +49,27 @@ const (
 	signalNone      = "none"
 )
 
+// messageCommands print the missing-binary message; echo is what older versions wrote.
+var messageCommands = []string{printLine, legacyEcho}
+
+var claudeHooks = hookFile{
+	harness: hook.HarnessClaude,
+	display: claudeDisplay,
+	path:    claudeSettingsPath,
+	event:   keyPreToolUse,
+	matcher: matcherBash,
+	fields: []field{
+		{keyTimeout, hookTimeoutSeconds},
+		{keyOnFailure, onFailureBlock},
+	},
+}
+
 var claude = Harness{
 	Name:          hook.HarnessClaude,
 	Detect:        detectClaude,
-	Snippet:       claudeSnippet,
-	PlanInstall:   func(env Env) (Plan, error) { return planClaude(env, true) },
-	PlanUninstall: func(env Env) (Plan, error) { return planClaude(env, false) },
+	Snippet:       claudeHooks.snippet,
+	PlanInstall:   func(env Env) (Plan, error) { return claudeHooks.plan(env, true) },
+	PlanUninstall: func(env Env) (Plan, error) { return claudeHooks.plan(env, false) },
 	Diagnose:      diagnoseClaude,
 }
 
@@ -96,20 +130,39 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// hookCommand is the command string to install: the bare name when agent-guard on PATH is the running executable, otherwise its absolute path.
-func hookCommand(env Env) (string, error) {
+// programLocation is the bare name when agent-guard on PATH is the running executable, otherwise the absolute path of the executable.
+func programLocation(env Env) (location string, bare bool, err error) {
 	exe, err := env.Executable()
+	if err != nil {
+		return "", false, err
+	}
+	if exe, err = filepath.Abs(exe); err != nil {
+		return "", false, err
+	}
+	if found, err := env.LookPath(guardBinary); err == nil && sameFile(found, exe) {
+		return guardBinary, true, nil
+	}
+	return exe, false, nil
+}
+
+// hookCommand is the command string to install: a shell wrapper that tells the model when the binary is missing, then execs the program.
+func (f hookFile) hookCommand(env Env) (string, error) {
+	location, bare, err := programLocation(env)
 	if err != nil {
 		return "", err
 	}
-	if exe, err = filepath.Abs(exe); err != nil {
-		return "", err
+	program := shellQuote(location)
+	guard := guardPathPrefix + program + guardPathSuffix
+	if bare {
+		guard = guardBare
+		location = guardBinary + onPathSuffix
 	}
-	program := shellQuote(exe)
-	if found, err := env.LookPath(guardBinary); err == nil && sameFile(found, exe) {
-		program = guardBinary
+	message := singleQuoted(fmt.Sprintf(missingMessageFmt, location, f.display))
+	tail := strings.Join([]string{program, hookSubcommand, f.harness}, wordSeparator)
+	if f.agent != "" {
+		tail += wordSeparator + agentFlagWord + wordSeparator + f.agent
 	}
-	return fmt.Sprintf("%s %s %s", program, hookSubcommand, hook.HarnessClaude), nil
+	return guard + guardOr + printLine + wordSeparator + message + fmt.Sprintf(guardFailureEnd, hook.ExitBlock) + execSeparator + tail, nil
 }
 
 func sameFile(a, b string) bool {

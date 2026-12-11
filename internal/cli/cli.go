@@ -21,6 +21,10 @@ const (
 	cmdTrust   = "trust"
 	cmdUntrust = "untrust"
 
+	cmdExport   = "export"
+	cmdVersion  = "version"
+	flagVersion = "--version"
+
 	cmdDetect    = "detect"
 	cmdInstall   = "install"
 	cmdUninstall = "uninstall"
@@ -30,12 +34,18 @@ const (
 
 commands:
   detect [--harness h,...]                    list supported harnesses found on this machine
-  install [--harness h,...] [--yes] [--print] add the guard hook to each detected harness, or print the snippet
+  install [--harness h,...] [--agent NAME] [--yes] [--print]
+                                              add the guard hook to each detected harness, or print the snippet;
+                                              --agent sets the role for harnesses without agent identity (codex)
   uninstall [--harness h,...] [--yes]         remove the guard hook from each detected harness
   doctor [--harness h,...]                    check that each hook is wired and a sample decision works
   check --agent NAME [--cwd DIR] -- COMMAND   decide and explain a shell command
   test [FILE]                                 run a YAML table of policy test cases
-  hook HARNESS                                harness entry point, reads the hook payload on stdin
+  hook HARNESS [--agent NAME]                 harness entry point, reads the hook payload on stdin;
+                                              --agent is the identity when the payload carries none
+  export HARNESS [--cwd DIR]                  write native per-agent permission rules as JSON to stdout
+                                              (supported: opencode); lossy, what patterns cannot express is denied
+  version                                     print the version (also --version)
   init [DIR]                                  write a starter .agent-guard.yaml at the project root (default .)
   trust [DIR]                                 review and approve the project's .agent-guard.yaml (default .)
   untrust [DIR]                               remove the approvals of the project's .agent-guard.yaml (default .)
@@ -51,6 +61,10 @@ var handlers = map[string]handler{
 	cmdInit:    runInit,
 	cmdTrust:   runTrust,
 	cmdUntrust: runUntrust,
+
+	cmdExport:   runExport,
+	cmdVersion:  runVersion,
+	flagVersion: runVersion,
 
 	cmdDetect:    runDetect,
 	cmdInstall:   runInstall,

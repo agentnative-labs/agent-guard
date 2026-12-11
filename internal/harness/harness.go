@@ -4,6 +4,7 @@ package harness
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -48,6 +49,16 @@ type Plan struct {
 	New     string
 	Removed []string
 	Created bool
+	// Item names what the plan adds or removes, for messages.
+	Item string
+	// DeletesFile removes Path instead of writing it; SkipsBackup writes without a backup.
+	DeletesFile bool
+	SkipsBackup bool
+	// Note is shown after the change is applied.
+	Note string
+	// UsesAgent is set when the hook command carries the role identity; Agent is the name in use, empty for none.
+	UsesAgent bool
+	Agent     string
 
 	content  []byte
 	original []byte
@@ -69,9 +80,22 @@ type Harness struct {
 	PlanInstall   func(Env) (Plan, error)
 	PlanUninstall func(Env) (Plan, error)
 	Diagnose      func(Env) []Check
+	// WithAgent returns the harness with NAME baked into its hook command; nil when the harness has its own agent identity.
+	WithAgent func(name string) Harness
 }
 
-var registry = []Harness{claude}
+var registry = []Harness{claude, codex, pi}
+
+// A leading '-' would read as a flag and a leading '.' as a hidden or relative name.
+var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// ValidateAgentName rejects a role identity that is not a plain shell word.
+func ValidateAgentName(name string) error {
+	if !agentNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid agent name %q: start with a letter or digit, then use letters, digits, '_', '.' and '-'", name)
+	}
+	return nil
+}
 
 // All returns every supported harness.
 func All() []Harness {

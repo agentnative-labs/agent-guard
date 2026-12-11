@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ const (
 	checkEntry     = "hook entry"
 	checkOnFailure = "onFailure"
 	checkCommand   = "command"
+	checkHookForm  = "hook command form"
 	checkVersion   = "claude version"
 	checkPolicy    = "policy"
 	checkSample    = "sample decision"
@@ -35,82 +35,75 @@ var minOnFailureVersion = [3]int{2, 1, 295}
 
 var versionPattern = regexp.MustCompile(`^\s*(\d+)\.(\d+)\.(\d+)`)
 
-func diagnoseClaude(env Env) []Check {
-	var checks []Check
-	add := func(name string, status Status, format string, a ...any) {
-		checks = append(checks, Check{Name: name, Status: status, Detail: fmt.Sprintf(format, a...)})
-	}
+type addCheck func(name string, status Status, format string, a ...any)
 
-	entry := diagnoseSettings(env, add)
+// checkList collects doctor output in order.
+type checkList []Check
+
+func (c *checkList) add(name string, status Status, format string, a ...any) {
+	*c = append(*c, Check{Name: name, Status: status, Detail: fmt.Sprintf(format, a...)})
+}
+
+func diagnoseClaude(env Env) []Check {
+	var checks checkList
+	entry := claudeHooks.diagnoseFile(env, checks.add)
 	if entry != nil {
-		diagnoseEntry(env, *entry, add)
+		diagnoseOnFailure(*entry, checks.add)
+		diagnoseCommand(env, *entry, checks.add)
 	}
-	diagnoseVersion(env, add)
-	if err := env.LoadPolicy(); err != nil {
-		add(checkPolicy, StatusFail, "%v", err)
-	} else {
-		add(checkPolicy, StatusOK, "global policy loads and validates")
-	}
+	diagnoseVersion(env, checks.add)
+	diagnosePolicy(env, checks.add)
 	if entry != nil {
-		diagnoseSample(env, *entry, add)
+		diagnoseSample(env, entry.Command, hook.ClaudeSamplePayload, checks.add)
 	}
 	return checks
 }
 
-type addCheck func(name string, status Status, format string, a ...any)
-
-// diagnoseSettings runs checks 1 and 2 and returns the single Bash own entry to examine further, or nil.
-func diagnoseSettings(env Env, add addCheck) *ownEntry {
-	path, err := claudeSettingsPath()
-	if err != nil {
-		add(checkSettings, StatusFail, "%v", err)
-		return nil
-	}
-	file, err := readSettings(path)
+// diagnoseFile checks that the hooks file is valid and returns the single own entry under the expected matcher to examine further, or nil.
+func (f hookFile) diagnoseFile(env Env, add addCheck) *ownEntry {
+	file, err := f.readValid()
 	switch {
 	case err != nil:
 		add(checkSettings, StatusFail, "%v", err)
 		return nil
 	case !file.Exists:
-		add(checkSettings, StatusFail, "%s does not exist; %s", path, installHint)
+		add(checkSettings, StatusFail, "%s does not exist; %s", file.Path, installHint)
 		return nil
 	}
-	if !json.Valid(file.Data) {
-		add(checkSettings, StatusFail, "%s is not valid JSON", path)
-		return nil
-	}
-	if err := checkDuplicateKeys(file.Data); err != nil {
-		add(checkSettings, StatusFail, "%s: %v", path, err)
-		return nil
-	}
-	entries, err := ownEntries(file.Data, ownProgramNames(env))
+	entries, err := f.ownEntries(file.Data, ownProgramNames(env))
 	if err != nil {
-		add(checkSettings, StatusFail, "%s: %v", path, err)
+		add(checkSettings, StatusFail, "%s: %v", file.Path, err)
 		return nil
 	}
-	add(checkSettings, StatusOK, "%s is valid JSON", path)
+	add(checkSettings, StatusOK, "%s is valid JSON", file.Path)
 
-	bash := slices.DeleteFunc(entries, func(e ownEntry) bool { return e.Matcher != matcherBash })
-	switch len(bash) {
+	matching := slices.DeleteFunc(entries, func(e ownEntry) bool { return e.Matcher != f.matcher })
+	switch len(matching) {
 	case 0:
-		add(checkEntry, StatusFail, "no agent-guard hook under a %s matcher; %s", matcherBash, installHint)
+		add(checkEntry, StatusFail, "no agent-guard hook under a %s matcher; %s", f.matcher, installHint)
 		return nil
 	case 1:
-		add(checkEntry, StatusOK, "one agent-guard hook under a %s matcher", matcherBash)
+		add(checkEntry, StatusOK, "one agent-guard hook under a %s matcher", f.matcher)
 	default:
-		add(checkEntry, StatusWarn, "%d agent-guard hooks under %s matchers; %s to collapse them", len(bash), matcherBash, installHint)
+		add(checkEntry, StatusWarn, "%d agent-guard hooks under %s matchers; %s to collapse them", len(matching), f.matcher, installHint)
 	}
-	return &bash[0]
+	return &matching[0]
 }
 
-func diagnoseEntry(env Env, entry ownEntry, add addCheck) {
+func diagnoseOnFailure(entry ownEntry, add addCheck) {
 	if got := entry.Raw.Get(keyOnFailure).String(); got == onFailureBlock {
 		add(checkOnFailure, StatusOK, "%s is %q", keyOnFailure, onFailureBlock)
 	} else {
 		add(checkOnFailure, StatusWarn, "%s is not %q, so a broken guard would let commands through; %s", keyOnFailure, onFailureBlock, installHint)
 	}
+}
 
-	words, _ := splitWords(entry.Command)
+func diagnoseCommand(env Env, entry ownEntry, add addCheck) {
+	if _, wrapped := splitWrapper(entry.Command); !wrapped {
+		add(checkHookForm, StatusWarn, "the entry is from an older version; %s install updates it", guardBinary)
+	}
+
+	words, _ := splitWords(plainCommand(entry.Command))
 	if resolved, err := resolveProgram(env, words[0]); err != nil {
 		add(checkCommand, StatusFail, "%v", err)
 	} else {
@@ -174,20 +167,32 @@ func diagnoseVersion(env Env, add addCheck) {
 	add(checkVersion, StatusOK, "%s", label)
 }
 
-func diagnoseSample(env Env, entry ownEntry, add addCheck) {
+func diagnosePolicy(env Env, add addCheck) {
+	if err := env.LoadPolicy(); err != nil {
+		add(checkPolicy, StatusFail, "%v", err)
+	} else {
+		add(checkPolicy, StatusOK, "global policy loads and validates")
+	}
+}
+
+// samplePayload builds a harness payload for command run in cwd.
+type samplePayload func(cwd, command string) ([]byte, error)
+
+// diagnoseSample runs command once with a harness payload for a harmless shell command in an empty temp directory.
+func diagnoseSample(env Env, command string, payloadOf samplePayload, add addCheck) {
 	dir, err := os.MkdirTemp("", sampleDirPattern)
 	if err != nil {
 		add(checkSample, StatusFail, "%v", err)
 		return
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	payload, err := hook.ClaudeSamplePayload(dir, sampleCommand)
+	payload, err := payloadOf(dir, sampleCommand)
 	if err != nil {
 		add(checkSample, StatusFail, "%v", err)
 		return
 	}
 
-	res := env.RunHook(entry.Command, payload, dir)
+	res := env.RunHook(command, payload, dir)
 	stderr := strings.TrimSpace(res.Stderr)
 	switch {
 	case res.TimedOut:
