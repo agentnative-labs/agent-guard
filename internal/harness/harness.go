@@ -4,7 +4,6 @@ package harness
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -85,17 +84,6 @@ type Harness struct {
 }
 
 var registry = []Harness{claude, codex, pi}
-
-// A leading '-' would read as a flag and a leading '.' as a hidden or relative name.
-var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-
-// ValidateAgentName rejects a role identity that is not a plain shell word.
-func ValidateAgentName(name string) error {
-	if !agentNamePattern.MatchString(name) {
-		return fmt.Errorf("invalid agent name %q: start with a letter or digit, then use letters, digits, '_', '.' and '-'", name)
-	}
-	return nil
-}
 
 // All returns every supported harness.
 func All() []Harness {

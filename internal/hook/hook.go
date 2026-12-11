@@ -103,6 +103,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if req.agent == "" {
 		req.agent = fallbackAgent
 	}
+	if req.agent == "" {
+		if req.agent, err = envAgent(); err != nil {
+			return fail(err.Error())
+		}
+	}
 	d, resolved, err := decide(req)
 	if err != nil {
 		return fail(err.Error())

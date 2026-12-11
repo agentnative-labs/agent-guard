@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/semiherdogan/agent-guard/internal/cli"
+	"github.com/semiherdogan/agent-guard/internal/hook"
 )
 
 const policyYAML = `version: 1
@@ -20,6 +21,7 @@ agents:
 // setup points XDG_CONFIG_HOME at a temp dir; policy may be empty for no global file.
 func setup(t *testing.T, policy string) string {
 	t.Helper()
+	t.Setenv(hook.AgentEnv, "")
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	cfg := filepath.Join(dir, "agent-guard")

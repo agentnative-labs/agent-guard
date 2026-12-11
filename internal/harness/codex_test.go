@@ -258,12 +258,12 @@ func TestClaudeDoesNotTakeAgentFlag(t *testing.T) {
 
 func TestCodexInvalidAgentName(t *testing.T) {
 	for _, name := range []string{"", "a b", "a;b", "$x", "a/b", "é", "-x", "--agent", ".x", "..", "_x"} {
-		if harness.ValidateAgentName(name) == nil {
+		if hook.ValidateAgentName(name) == nil {
 			t.Errorf("%q must be rejected", name)
 		}
 	}
 	for _, name := range []string{"implementer", "a.b-c_D9", "9x", "A"} {
-		if err := harness.ValidateAgentName(name); err != nil {
+		if err := hook.ValidateAgentName(name); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}
 	}

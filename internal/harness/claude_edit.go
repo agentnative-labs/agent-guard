@@ -571,7 +571,7 @@ func installedAgent(entries []ownEntry, keepAt int) (string, error) {
 			continue
 		}
 		name := words[plainWords+1]
-		if err := ValidateAgentName(name); err != nil {
+		if err := hook.ValidateAgentName(name); err != nil {
 			return "", fmt.Errorf("installed hook: %w; run uninstall, then install with --%s", err, hook.AgentFlag)
 		}
 		return name, nil

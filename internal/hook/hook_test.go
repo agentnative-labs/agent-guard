@@ -23,6 +23,7 @@ const (
 // setup points XDG_CONFIG_HOME at a temp dir and returns the policy path; an empty policy writes no file.
 func setup(t *testing.T, policy string) string {
 	t.Helper()
+	t.Setenv(hook.AgentEnv, "")
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	path := filepath.Join(dir, configDirName, policyFileName)

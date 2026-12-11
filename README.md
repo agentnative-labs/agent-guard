@@ -35,6 +35,16 @@ denied: role readonly, command "rm -rf build": "rm" is not in this role's allowl
 | OpenCode | Export only: `agent-guard export opencode` prints native permission rules. Lossy, see [Limitations](#limitations) | No |
 | Anything else | Manual, see [Other harnesses](#other-harnesses-manual-setup) | Whatever your shim passes |
 
+Claude Code does not send the agent name for a session it has moved to the background, so that session would fall to `default_role`. A launcher that starts `claude --agent NAME` can also export `AGENT_GUARD_ACTIVE_AGENT=NAME`, which reaches the background session. A shell function for your profile:
+
+```sh
+claude_as() { AGENT_GUARD_ACTIVE_AGENT="$1" claude --agent "$@"; }
+```
+
+For every harness the identity is the payload's, else the `--agent NAME` flag of `hook`, else `AGENT_GUARD_ACTIVE_AGENT` when it is set and not blank, else none (`default_role`). The variable is read from the hook process environment only, must be a valid agent name (an invalid value blocks the command), and is unrelated to assignments inside the checked command, which stay denied for restricted roles.
+
+The variable is a fallback, and its source is not under agent-guard's control. The hook reads it from the environment the harness gives it, so anything that can set that environment can choose the fallback identity, including harness settings files that define environment variables (for example a project level Claude Code settings file with an `env` section, which a repository can ship). It never overrides an identity carried by the payload or the `--agent` flag, and a shell command run by an agent cannot change it for later calls. If sessions without an identity should not be trusted, set `default_role` to a restricted role.
+
 Codex CLI has two caveats. It lets the command run when a hook fails or times out, so agent-guard cannot fail closed there. And it only runs a hook after you trust it with `/hooks` inside Codex.
 
 ## Install
@@ -180,7 +190,7 @@ For a harness that agent-guard does not support, you can wire it by hand with a 
 |---|---|---|
 | `command` | string, required | The shell command about to run. An empty or blank command is a failure (exit 2). |
 | `cwd` | string, optional | Working directory of the command. Defaults to the working directory of the `agent-guard` process. |
-| `agent` | string, optional | The agent name. When it is missing or empty, the `--agent NAME` flag is used instead. |
+| `agent` | string, optional | The agent name. When it is missing or empty, the `--agent NAME` flag is used instead, then the `AGENT_GUARD_ACTIVE_AGENT` environment variable. |
 
 Result:
 
@@ -291,7 +301,7 @@ doctor [--harness h,...]                    check that each hook is wired and a 
 check --agent NAME [--cwd DIR] -- COMMAND   decide and explain a shell command
 test [FILE]                                 run a YAML table of policy test cases
 hook HARNESS [--agent NAME]                 harness entry point, reads the hook payload on stdin;
-                                            --agent is the identity when the payload carries none;
+                                            --agent is the identity when the payload carries none, then $AGENT_GUARD_ACTIVE_AGENT;
                                             HARNESS is claude, codex, pi, or generic (the neutral JSON contract
                                             for a hand-written shim: command, cwd, agent)
 export HARNESS [--cwd DIR]                  write native per-agent permission rules as JSON to stdout

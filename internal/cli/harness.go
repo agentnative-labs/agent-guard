@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/semiherdogan/agent-guard/internal/harness"
+	"github.com/semiherdogan/agent-guard/internal/hook"
 	"github.com/semiherdogan/agent-guard/internal/policy"
 	"github.com/semiherdogan/agent-guard/internal/ui"
 )
@@ -84,7 +85,7 @@ func withAgent(selected []harness.Harness, agent string, stderr io.Writer) ([]ha
 	if agent == "" {
 		return selected, true
 	}
-	if err := harness.ValidateAgentName(agent); err != nil {
+	if err := hook.ValidateAgentName(agent); err != nil {
 		errorf(stderr, "%s: %v\n", cmdInstall, err)
 		return nil, false
 	}

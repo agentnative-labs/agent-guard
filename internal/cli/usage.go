@@ -44,7 +44,7 @@ var usageTable = []usageEntry{
 	{cmdTest, "[FILE]", []string{"run a YAML table of policy test cases"}},
 	{cmdHook, "HARNESS [--agent NAME]", []string{
 		"harness entry point, reads the hook payload on stdin;",
-		"--agent is the identity when the payload carries none;",
+		"--agent is the identity when the payload carries none, then $AGENT_GUARD_ACTIVE_AGENT;",
 		"HARNESS is claude, codex, pi, or generic (the neutral JSON contract",
 		"for a hand-written shim: command, cwd, agent)",
 	}},
