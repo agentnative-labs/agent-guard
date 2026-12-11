@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/semiherdogan/agent-guard/internal/harness"
+	"github.com/semiherdogan/agent-guard/internal/ui"
 )
 
 // SetHarnessEnv replaces the harness host for the duration of the test.
@@ -21,6 +22,49 @@ func SetColor(t *testing.T, enabled bool) {
 	orig := colorEnabled
 	colorEnabled = func(io.Writer) bool { return enabled }
 	t.Cleanup(func() { colorEnabled = orig })
+}
+
+// HandlerNames lists every name the dispatch table accepts.
+func HandlerNames() []string {
+	names := make([]string, 0, len(handlers))
+	for name := range handlers {
+		names = append(names, name)
+	}
+	return names
+}
+
+// IsVersionFlag reports whether name is the version flag alias rather than a command.
+func IsVersionFlag(name string) bool { return name == flagVersion }
+
+// UsageCommands lists the command names of the usage table.
+func UsageCommands() []string {
+	names := make([]string, 0, len(usageTable))
+	for _, e := range usageTable {
+		names = append(names, e.name)
+	}
+	return names
+}
+
+// HasHandler reports whether the dispatch table accepts name.
+func HasHandler(name string) bool {
+	_, ok := handlers[name]
+	return ok
+}
+
+// UsageRow is one entry of a usage table built by a test.
+type UsageRow struct {
+	Name     string
+	Synopsis string
+	Desc     []string
+}
+
+// RenderUsage renders rows without color through the usage renderer.
+func RenderUsage(rows []UsageRow) string {
+	table := make([]usageEntry, 0, len(rows))
+	for _, r := range rows {
+		table = append(table, usageEntry{name: r.Name, synopsis: r.Synopsis, desc: r.Desc})
+	}
+	return renderUsage(ui.New(io.Discard, false), table)
 }
 
 // SetStdinIsTerminal replaces the terminal check for the duration of the test.

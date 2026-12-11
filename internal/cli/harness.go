@@ -66,7 +66,7 @@ func parseHarnessFlags(name string, args []string, stderr io.Writer, withYes, wi
 		return f, nil, false
 	}
 	if fs.NArg() != 0 {
-		printf(stderr, "%s: unexpected argument %q\n\n%s", name, fs.Arg(0), usage)
+		printf(stderr, "%s: unexpected argument %q\n\n%s", name, fs.Arg(0), usage(stderr))
 		return f, nil, false
 	}
 	f.names = harness.ParseNames(*names)

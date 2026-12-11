@@ -21,7 +21,7 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if fs.NArg() == 0 {
-		printf(stderr, "check: missing COMMAND after --\n\n%s", usage)
+		printf(stderr, "check: missing COMMAND after --\n\n%s", usage(stderr))
 		return ExitError
 	}
 	command := strings.Join(fs.Args(), " ")

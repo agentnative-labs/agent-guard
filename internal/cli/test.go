@@ -41,7 +41,7 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if fs.NArg() > maxArgsForTests {
-		printf(stderr, "test: expected at most one FILE\n\n%s", usage)
+		printf(stderr, "test: expected at most one FILE\n\n%s", usage(stderr))
 		return ExitError
 	}
 

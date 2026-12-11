@@ -79,7 +79,7 @@ func dirArg(name string, args []string, stderr io.Writer) (string, bool) {
 	case maxDirArgs:
 		return fs.Arg(0), true
 	default:
-		printf(stderr, "%s: expected at most one DIR\n\n%s", name, usage)
+		printf(stderr, "%s: expected at most one DIR\n\n%s", name, usage(stderr))
 		return "", false
 	}
 }

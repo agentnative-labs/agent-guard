@@ -17,7 +17,7 @@ var exportHarnesses = []string{export.HarnessOpenCode}
 
 func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		printf(stderr, "export: missing HARNESS (supported: %s)\n\n%s", strings.Join(exportHarnesses, ", "), usage)
+		printf(stderr, "export: missing HARNESS (supported: %s)\n\n%s", strings.Join(exportHarnesses, ", "), usage(stderr))
 		return ExitError
 	}
 	name := args[0]
@@ -32,7 +32,7 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if fs.NArg() > 0 {
-		printf(stderr, "export: unexpected argument %q\n\n%s", fs.Arg(0), usage)
+		printf(stderr, "export: unexpected argument %q\n\n%s", fs.Arg(0), usage(stderr))
 		return ExitError
 	}
 
