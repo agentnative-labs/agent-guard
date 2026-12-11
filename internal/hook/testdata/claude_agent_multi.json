@@ -1,0 +1,1 @@
+{"cwd":"/home/user/my-project","hook_event_name":"PreToolUse","agent_type":"explorer","tool_name":"Bash","tool_input":{"command":"ls; rm -rf build"}}

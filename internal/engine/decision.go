@@ -48,6 +48,17 @@ type Decision struct {
 	Explanations []Explanation
 }
 
+// NoAgentLabel is the display name of a decision made without an agent.
+const NoAgentLabel = "none"
+
+// AgentName is the agent for display, NoAgentLabel when there was none.
+func (d Decision) AgentName() string {
+	if d.Agent == "" {
+		return NoAgentLabel
+	}
+	return d.Agent
+}
+
 // Line renders one explanation for the role it was decided under.
 func (x Explanation) Line(role string) string {
 	if x.Verdict == VerdictAllowed {

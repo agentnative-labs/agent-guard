@@ -1,0 +1,1 @@
+{"cwd":"/home/user/my-project","hook_event_name":"PreToolUse","future_field":{"nested":[1,2,3]},"tool_name":"Bash","tool_input":{"command":"npm test","future_option":true,"timeout":1},"another_new_field":"x"}

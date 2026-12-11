@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -18,10 +19,19 @@ const (
 	configDirName    = "agent-guard"
 	policyFileName   = "policy.yaml"
 	defaultConfigDir = ".config"
+	starterTempName  = ".policy-*.tmp"
+)
+
+const (
+	configDirMode  os.FileMode = 0o755
+	policyFileMode os.FileMode = 0o644
 )
 
 //go:embed builtin.yaml
 var builtinYAML []byte
+
+//go:embed starter.yaml
+var starterYAML []byte
 
 var errMultipleDocuments = errors.New("a policy file must contain a single YAML document")
 
@@ -66,19 +76,27 @@ func GlobalPath() (string, error) {
 	return filepath.Join(home, defaultConfigDir, configDirName, policyFileName), nil
 }
 
-// Load merges the built-in policy with the global file. A missing global file is fine; an unreadable or invalid one is an error.
-func Load() (*Policy, error) {
+// Loaded is a merged policy plus where the global file lives and whether this load created it.
+type Loaded struct {
+	Policy  *Policy
+	Path    string
+	Created bool
+}
+
+// Load merges the built-in policy with the global file. A missing global file is created from the starter and is not an error; an unreadable or invalid one is.
+func Load() (Loaded, error) {
 	path, err := GlobalPath()
 	if err != nil {
-		return nil, err
+		return Loaded{}, err
 	}
 	return LoadFrom(path)
 }
 
-func LoadFrom(globalPath string) (*Policy, error) {
+func LoadFrom(globalPath string) (Loaded, error) {
+	res := Loaded{Path: globalPath}
 	builtin, err := Builtin()
 	if err != nil {
-		return nil, err
+		return res, err
 	}
 	sources := []Source{{Layer: LayerBuiltIn, File: builtin}}
 
@@ -87,16 +105,39 @@ func LoadFrom(globalPath string) (*Policy, error) {
 	case err == nil:
 		global, perr := Parse(data)
 		if perr != nil {
-			return nil, fmt.Errorf("%s: %w", globalPath, perr)
+			return res, fmt.Errorf("%s: %w", globalPath, perr)
 		}
 		sources = append(sources, Source{Layer: LayerGlobal, File: global})
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, err
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		res.Created = createStarter(globalPath)
+	default:
+		return res, err
 	}
 
 	p, err := Merge(sources...)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", globalPath, err)
+		return res, fmt.Errorf("%s: %w", globalPath, err)
 	}
-	return p, nil
+	res.Policy = p
+	return res, nil
+}
+
+// createStarter publishes the starter with a hard link so a concurrent reader never sees a partial file and an existing file is never replaced. It reports whether this call created the file; failure is not an error because the starter decides nothing.
+func createStarter(path string) bool {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, configDirMode); err != nil {
+		return false
+	}
+	tmp, err := os.CreateTemp(dir, starterTempName)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, werr := tmp.Write(starterYAML)
+	cerr := tmp.Chmod(policyFileMode)
+	serr := tmp.Sync()
+	if clerr := tmp.Close(); werr != nil || cerr != nil || serr != nil || clerr != nil {
+		return false
+	}
+	return os.Link(tmp.Name(), path) == nil
 }

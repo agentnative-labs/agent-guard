@@ -193,7 +193,7 @@ func TestEntryMatching(t *testing.T) {
 func TestLoadFrom(t *testing.T) {
 	dir := t.TempDir()
 
-	if _, err := policy.LoadFrom(filepath.Join(dir, "missing.yaml")); err != nil {
+	if l, err := policy.LoadFrom(filepath.Join(dir, "missing.yaml")); err != nil || l.Policy == nil {
 		t.Errorf("a missing file means built-in only: %v", err)
 	}
 

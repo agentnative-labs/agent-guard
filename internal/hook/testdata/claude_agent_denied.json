@@ -1,0 +1,1 @@
+{"session_id":"abc123","cwd":"/home/user/my-project","hook_event_name":"PreToolUse","agent_id":"agent-1","agent_type":"explorer","tool_name":"Bash","tool_input":{"command":"rm -rf build"},"tool_use_id":"toolu_01ABC125"}

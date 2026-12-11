@@ -10,9 +10,7 @@ import (
 	"github.com/semiherdogan/agent-guard/internal/policy"
 )
 
-const noAgentLabel = "none"
-
-func runCheck(args []string, stdout, stderr io.Writer) int {
+func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmdCheck, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	agent := fs.String("agent", "", "agent name; empty uses the default role")
@@ -36,13 +34,14 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		dir = wd
 	}
 
-	p, err := policy.Load()
+	loaded, err := policy.Load()
 	if err != nil {
 		printf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
+	noticeStarterCreated(stderr, loaded)
 
-	d := engine.Decide(p, *agent, dir, command)
+	d := engine.Decide(loaded.Policy, *agent, dir, command)
 	printDecision(stdout, d)
 	if d.Verdict == engine.VerdictAllowed {
 		return ExitOK
@@ -51,11 +50,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 }
 
 func printDecision(w io.Writer, d engine.Decision) {
-	agent := d.Agent
-	if agent == "" {
-		agent = noAgentLabel
-	}
-	printf(w, "%s (agent %s, role %s)\n", d.Verdict, agent, d.Role)
+	printf(w, "%s (agent %s, role %s)\n", d.Verdict, d.AgentName(), d.Role)
 	for _, x := range d.Explanations {
 		printf(w, "%s\n", x.Line(d.Role))
 	}

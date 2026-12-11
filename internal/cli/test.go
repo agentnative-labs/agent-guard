@@ -33,7 +33,7 @@ type testCase struct {
 	Expect  string `yaml:"expect"`
 }
 
-func runTest(args []string, stdout, stderr io.Writer) int {
+func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmdTest, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	if err := fs.Parse(args); err != nil {
@@ -59,11 +59,13 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		printf(stderr, "test: %v\n", err)
 		return ExitError
 	}
-	p, err := policy.LoadFrom(globalPath)
+	loaded, err := policy.LoadFrom(globalPath)
 	if err != nil {
 		printf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
+	noticeStarterCreated(stderr, loaded)
+	p := loaded.Policy
 
 	failed := 0
 	for _, c := range cases {

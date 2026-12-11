@@ -1,0 +1,37 @@
+## agent-guard global policy, created on first use. Edit freely.
+## Built-in roles: readonly, writer, unrestricted. Entries below extend them.
+## Run `agent-guard check --agent NAME -- COMMAND` to see why a command is allowed or denied.
+## Lines starting with "## " explain; remove the leading "# " from an example line to enable it.
+
+version: 1
+default_role: unrestricted
+
+## Commands denied for every agent and role; no other layer can lift them.
+# deny_always:
+#   - git push
+#   - git commit
+#   - git reset --hard
+
+## Extend the built-in readonly role: allow entries are token prefixes, deny entries win over allow.
+# roles:
+#   readonly:
+#     allow:
+#       - make test
+#     deny:
+#       - cat .env
+
+## Map agent names (the harness's agent_type) to roles; other sessions use default_role.
+# agents:
+#   architect: readonly
+#   explorer: readonly
+#   reviewer: readonly
+#   goldfish: readonly
+#   implementer: writer
+
+## Per-project additions. Project entries are parsed but not applied yet.
+# projects:
+#   github.com/example/my-repo:
+#     roles:
+#       readonly:
+#         allow:
+#           - ./scripts/lint

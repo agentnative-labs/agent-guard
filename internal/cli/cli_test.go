@@ -36,7 +36,7 @@ func setup(t *testing.T, policy string) string {
 
 func run(args ...string) (int, string, string) {
 	var out, errOut bytes.Buffer
-	code := cli.Run(args, &out, &errOut)
+	code := cli.Run(args, strings.NewReader(""), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
@@ -98,10 +98,28 @@ func TestCheckWithoutGlobalPolicy(t *testing.T) {
 	}
 }
 
+func TestStarterNotice(t *testing.T) {
+	cfg := setup(t, "")
+	want := "agent-guard: created starter policy at " + filepath.Join(cfg, "policy.yaml") + "\n"
+	if _, _, errOut := run("check", "--", "ls"); errOut != want {
+		t.Errorf("first check stderr %q, want %q", errOut, want)
+	}
+	if _, _, errOut := run("check", "--", "ls"); errOut != "" {
+		t.Errorf("second check stderr %q", errOut)
+	}
+
+	cfg = setup(t, "")
+	cases := writeCases(t, "cases:\n  - {command: ls, expect: allow}\n")
+	want = "agent-guard: created starter policy at " + filepath.Join(cfg, "policy.yaml") + "\n"
+	if _, _, errOut := run("test", cases); errOut != want {
+		t.Errorf("test stderr %q, want %q", errOut, want)
+	}
+}
+
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"bogus"}} {
 		code, _, errOut := run(args...)
-		if code != cli.ExitError || !strings.Contains(errOut, "check") || !strings.Contains(errOut, "test") {
+		if code != cli.ExitError || !strings.Contains(errOut, "check") || !strings.Contains(errOut, "test") || !strings.Contains(errOut, "hook") {
 			t.Errorf("%v: exit %d stderr %q", args, code, errOut)
 		}
 	}
