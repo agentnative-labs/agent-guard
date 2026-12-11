@@ -1,0 +1,204 @@
+# agent-guard design
+
+Status: implemented for Claude Code, pi and Codex CLI, plus an OpenCode export. Gemini CLI is not implemented.
+
+## Problem
+
+AI coding harnesses (Claude Code, pi, OpenCode, Codex, Gemini CLI) each have their own permission format. Running the same agent roles (architect, explorer, reviewer, goldfish, implementer) across them means writing the same shell rules several times, in several formats, and keeping them in sync. Some formats are pattern based and cannot express rules such as "sed only with a print script" or "xargs only when the inner command is allowed".
+
+agent-guard is one policy, one decision engine, and thin adapters per harness. A rule is written once; an agent is mapped to a role in one line.
+
+## Goals (v1)
+
+- Decide allow or deny for a shell command, given the agent name, the working directory, and the policy.
+- Per-agent roles where the harness exposes agent identity.
+- Per-project overrides, with a trust step for files that live in a repository.
+- Install, uninstall, and diagnose the hook in each detected harness.
+- Explain every decision (which layer and which rule allowed or denied it).
+
+## Non-goals (v1)
+
+- File read, edit and write tools. Harness-native permissions already cover them (tool lists, protected paths).
+- Which agent may call which subagent.
+- Network or MCP policy.
+- OS-level sandboxing. agent-guard is a guardrail against accidental writes, not a security boundary against a hostile process.
+
+## Language and tooling
+
+- Go, single static binary.
+- Shell parsing with `mvdan.cc/sh/v3/syntax` (full syntax tree: pipes, lists, subshells, command and process substitution, heredocs, `bash -c` and `sh -c` strings re-parsed).
+- Policy files in YAML.
+- Development toolchain managed with mise (`mise.toml` pins Go and dev tools; tasks for build, test, lint, fmt and release checks run through `mise run`).
+- Releases with goreleaser (macOS and Linux, amd64 and arm64). The config exists; there is no Homebrew tap.
+- The pi adapter is a TypeScript extension, because pi's plugin system is TypeScript. It only calls the binary. It is embedded in the binary and written by `install`. There is no OpenCode shim.
+
+## CLI
+
+```
+agent-guard detect    [--harness h,...]     list supported harnesses found on this machine
+agent-guard install   [--harness h,...] [--agent NAME] [--yes] [--print]
+                                            --agent sets the role of harnesses without agent identity (Codex only)
+agent-guard uninstall [--harness h,...] [--yes]
+agent-guard doctor    [--harness h,...]     check that each hook is wired and a sample decision works
+agent-guard check --agent NAME [--cwd DIR] -- COMMAND
+                                            decide and explain, for manual testing
+agent-guard hook HARNESS [--agent NAME]     entry point the harnesses call; reads the harness's stdin format
+                                            --agent is the identity when the payload carries none
+                                            HARNESS is claude, codex, pi or generic (neutral contract, see below)
+agent-guard export HARNESS [--cwd DIR]      write native per-agent permission rules to stdout (opencode only)
+agent-guard init [DIR]                      write a starter repository policy file at the project root of DIR (default .)
+agent-guard trust [DIR]                     approve the repository policy file in DIR (default .)
+agent-guard untrust [DIR]
+agent-guard test [FILE]                     run policy test cases (command, agent, expected decision)
+agent-guard version                         print the version (also --version)
+```
+
+`install` detects harnesses, shows what it will change, and asks unless `--yes` is given. It is idempotent, marks its own entries, and backs files up before changing them (it refuses to overwrite a pi extension file it did not write). `--print` prints the snippet instead of writing it, for setups where another tool owns the config file (for example dotfiles scripts that rewrite `~/.claude/settings.json` wholesale).
+
+Without `--harness`, `install`, `uninstall` and `doctor` process only detected harnesses. A harness named with `--harness` is always processed, detected or not, because its target path comes from its environment variable or default; `install` prints a note when it sets up an undetected harness. `detect` is unchanged.
+
+## Generic hook contract
+
+`agent-guard hook generic [--agent NAME]` is a hook name only, not a harness in the install registry (`install`, `uninstall`, `doctor`, `detect` and `--harness` do not know it). It lets a hand-written shim for an unsupported harness call the binary before each shell command, and shares its parser with `hook pi`. An empty or blank `command` is a failure for `hook generic` (exit 2, a guard failure saying the shim probably failed to extract the command), while `hook pi` allows it. Stdin is one JSON object with the exact keys `command` (string, required), `cwd` (string, optional, default the process directory) and `agent` (string, optional; `--agent` is the fallback). Exit 0 with no output allows, exit 2 blocks with the reason on stderr, and any failure is exit 2 with the guard failure message.
+
+## Decisions and failure handling
+
+- A command is allowed only if every simple command in its syntax tree is allowed (each pipeline stage, each list element, each `bash -c` or `sh -c` payload, nested at most four levels). `zsh -c` payloads are not re-parsed; `zsh` is an ordinary command that a restricted role must allow explicitly.
+- Constructs the engine cannot analyse safely are denied for restricted roles: command or process substitution, output redirection other than to `/dev/null` or a file descriptor, arithmetic and test constructs (`(( ))`, `$(( ))`, `let`, `[[ ]]`), extended globs, function definitions, and an environment assignment prefix (`A=1 cmd`) unless every variable is in a small safe list (`LANG`, `LANGUAGE`, `TZ`, `NO_COLOR`, `TERM`, `COLUMNS`, `LINES`, and any `LC_*`). A command name built by an expansion is denied as well.
+- Argument-aware rules for commands that are only safe in some forms, all in the built-in `readonly` role: `sed` (print scripts only, no `-i`), `awk` (no `system()`, no output redirection or pipes, only `-F`/`-v`), `xargs` (allowed options only; the inner command is checked by the same rules; never `sed`/`awk` because operands come unchecked from stdin), `git` (read-only subcommands, no `--output`), `uniq` (stdin only), `sort` (no `-o`, `--output`, `--compress-program`), `yq` (no `-i`, `-s`), `fd` (no `-x`), `rg` (no `--pre`), `file` (no `-C`). Rules reject non-literal arguments (any expansion, and brace expansion) and unquoted globs in file operands where an expansion could become a flag.
+- An explicit allow entry for a rule-governed command wins over its rule.
+- A parse error denies for restricted roles and allows for unrestricted ones.
+- Every deny carries a model-readable reason, so the agent can fix the command or delegate instead of assuming the whole tool is banned.
+- Guard failure blocks. Every adapter exits 2 with an `agent-guard: guard failure, command blocked` message on any failure (bad payload, policy error, panic), so it fails closed regardless of harness settings. Claude Code also gets `onFailure: "block"` for crashes and timeouts. Installed hook commands are a small shell wrapper that tells the model when the binary is missing, instead of an opaque failure.
+- A session with no agent identity uses `default_role` (default `unrestricted`).
+
+## Harness adapters
+
+| Harness | Mechanism | Agent identity | Notes |
+|---|---|---|---|
+| Claude Code | One global `PreToolUse` hook in `settings.json`, matcher `Bash`, `timeout` 10 seconds, `onFailure: "block"` (Claude Code 2.1.295 or later), wrapper command ending in `agent-guard hook claude` | Yes: `agent_type` (subagents and `--agent` sessions) | Replaces per-agent frontmatter hooks |
+| pi | Embedded TypeScript extension written by `install` to `<agent dir>/extensions/agent-guard/index.ts` (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`). It calls `agent-guard hook pi` for shell tool calls and blocks when the binary fails | Yes: `PI_OPEN_AGENTS_NAME`, else the active agent session entry | Replaces the shared bash rules in `permissions.json` and the git-guard extension. The extension is not a shell wrapper, it carries its own missing-binary message |
+| Codex CLI | `PreToolUse` hook in `$CODEX_HOME/hooks.json` (default `~/.codex`), wrapper command ending in `agent-guard hook codex`, with `--agent NAME` appended when an agent is set | The payload when it carries an agent, else the `--agent` flag (one role per session) | Codex lets the command run when a hook fails or times out, and runs a hook only after the user trusts it with `/hooks` |
+| OpenCode | Export only: `agent-guard export opencode` prints per-agent native permission rules as JSON, notes on stderr | No: the plugin hook does not expose the calling agent | See below |
+| Gemini CLI | Not implemented. Its `BeforeTool` hook exists and carries no agent identity | No | |
+
+OpenCode export is lossy by design and never allows more than the engine does. Restricted roles are exported as a deny-all base followed by their allow entries, the rule-governed commands that patterns can express (`git` read-only, `rg` without `--pre`), the role deny entries, quoting guards, and a deny for shell separators and substitution characters. Skipped, and reported on stderr: allow entries with pattern characters, allow entries shadowed by a deny entry, and rule-governed commands other than those two. If OpenCode matches whole command strings, restricted roles lose pipelines and lists. Unrestricted roles get only the literal `deny_always` patterns, a best-effort floor that quoting or wrappers can get around, so OpenCode does not enforce the floor for them.
+
+## Policy
+
+The built-in policy ships roles only (`readonly`, `writer`, `unrestricted`): no `agents`, no `deny_always`. The global policy at `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured) is created from a commented starter on first use; every example in it is commented out until the user enables it.
+
+```yaml
+version: 1
+default_role: unrestricted
+
+deny_always:            # floor: no layer can lift these
+  - git push
+  - git commit
+  - git reset --hard
+
+roles:                  # extend the built-in roles or define new ones
+  readonly:
+    allow:
+      - make test
+    deny:
+      - cat .env
+  writer:
+    allow: ["*"]
+
+agents:
+  architect: readonly
+  explorer: readonly
+  reviewer: readonly
+  goldfish: readonly
+  implementer: writer
+
+projects:               # personal per-project entries, trusted because the user owns this file
+  github.com/example/my-repo:
+    roles:
+      readonly:
+        allow: ["./scripts/lint"]
+```
+
+Allow and deny entries match on parsed argv as token prefixes (`git diff` matches `git diff --stat`, not `git difftool`). `*` means any command. A role with an allow `*` is unrestricted.
+
+Layers extend each other: an entry of a higher layer is added to the role, and when several entries match a command the one from the highest layer wins, with deny winning within a layer and then the longer entry. `deny_always` is a separate floor, defined only in the built-in and global files. It is checked first for every role, matches `git` with its global options skipped (`git -C x push` matches `git push`), and also checks the command run by `xargs`.
+
+## Project overrides
+
+### Sources
+
+| Source | Purpose | Trust |
+|---|---|---|
+| `projects:` in the global policy | Personal additions | Trusted (user-owned file) |
+| `.agent-guard.yaml` at the project root | Rules shared with the team | Ignored until `agent-guard trust` records its SHA-256; any change requires trusting again |
+
+Trust records live in `~/.config/agent-guard/trust.json` (project key, file path, hash, time), keyed by project and content hash, so a clone or worktree of the same remote shares an approval. `agent-guard trust` is interactive only: it needs a terminal, shows the file with non-printable characters escaped, and asks for confirmation. `untrust` removes a project's records.
+
+A repository file is ignored (`check` says why) when it is a symlink, not a regular file, unreadable, or larger than 1 MiB. An untrusted repository file is ignored entirely, including its deny rules; the block message tells the model that the file was skipped.
+
+### Project identity
+
+From the hook's `cwd`, walk up to the git root and use the lowercased normalized `origin` URL (`host/owner/repo`), so clones and worktrees share rules. Fallback: the real path of the git root, then of the directory itself. `projects:` keys are normalized the same way and match case-insensitively; a key that is an absolute path matches exactly and must be the real path of the root.
+
+### Layering
+
+Lowest to highest precedence:
+
+1. Built-in role definitions shipped with the binary.
+2. Global policy roles.
+3. Repository file, only when trusted.
+4. Global `projects:` entry for this project.
+
+`deny_always` comes from layers 1 and 2 only, so no project layer can lift it.
+
+### What a project file can do
+
+```yaml
+# .agent-guard.yaml
+version: 1
+roles:                  # extend existing roles
+  readonly:
+    allow: ["./dev lint", "./dev test", "./dev ps"]
+  writer:
+    allow: ["./dev", docker]
+define_roles:           # new project roles
+  prod-readonly:
+    extends: readonly
+    allow: [gl, dbr]
+agents:                 # map project agents to roles
+  ops: prod-readonly
+  auditor: readonly
+```
+
+1. Extend an existing role with `allow` and `deny` entries.
+2. Define a new role; `extends` inherits the parent's allow and deny entries and rules.
+3. Map agents, including project-local agents, to roles.
+
+Project layers cannot set `rules` or `deny_always`. A `projects:` entry may not reference a role that only a repository file defines, so a repository file can never make the global policy invalid. There is no monorepo subdirectory scoping in v1.
+
+`agent-guard check` reports the layer and rule behind each decision, for example `allowed: repo file (trusted), role readonly, rule "./dev lint"`.
+
+## Testing
+
+- Unit tests for the parser walk and for each argument-aware rule.
+- A case table (command, agent, cwd, expected decision), ported from the original `readonly-guard.test.mjs` cases, run against the engine.
+- Adapter contract tests: feed each harness's documented stdin payload (fixtures in `internal/hook/testdata`) to `agent-guard hook HARNESS` and assert exit code and output shape, including the fail-closed paths.
+- An export safety test: under two readings of OpenCode matching (whole command string, and each raw simple command), the exported rules never allow a command the engine denies.
+- A smoke test that loads the pi extension with a fake `pi` object and a stub binary under node, when node can run TypeScript directly; otherwise it is skipped.
+- `agent-guard test` runs user-supplied case files against their own policy.
+
+## Migration from the current dotfiles setup
+
+1. Port the current guard rules and test cases into the built-in `readonly` role (done) and the case table.
+2. Claude Code: replace the four agent frontmatter hooks with the global hook. The dotfiles setup scripts rewrite `settings.json` wholesale, so dotfiles carries the snippet from `agent-guard install --print`.
+3. pi: `agent-guard install --harness pi` writes the extension; drop the shared bash rules from `permissions.json` and the git-guard extension.
+4. OpenCode: translate the output of `agent-guard export opencode` into its permission config.
+5. Move `backend/.claude/readonly-guard.json` into a `projects:` entry or a trusted `.agent-guard.yaml`.
+
+## Open questions
+
+- Codex: verify the real `PreToolUse` payload shape (the command shape and agent identity are undocumented) and the effect of exit 2 on a real session.
+- OpenCode: verify whether it matches whole command strings or each command of a pipeline.
+- pi: verify the extension inside a real pi session (tool names, session entries, `/reload`).
+- Add Gemini CLI?
