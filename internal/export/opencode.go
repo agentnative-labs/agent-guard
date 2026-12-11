@@ -4,6 +4,7 @@ package export
 import (
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -52,6 +53,10 @@ const (
 	globChars = "*?"
 
 	skipReason = "cannot be expressed as an OpenCode pattern"
+
+	pathSep       = "/"
+	homeVarShort  = "$HOME"
+	homeVarBraced = "${HOME}"
 )
 
 // Characters of constructs the engine denies for restricted roles or splits into separate commands; a
@@ -84,10 +89,22 @@ func deny(resource string) Rule  { return Rule{ActionShell, resource, EffectDeny
 func OpenCode(p *policy.Policy) (OpenCodeConfig, []string) {
 	cfg := OpenCodeConfig{Permissions: []Rule{}, Agents: map[string]AgentRules{}}
 	var notes []string
+	protected, homeForms := protectedPathRules(p)
+	segments := protectedSegmentRules(p)
+	if homeForms {
+		notes = append(notes, "protected path rules include absolute forms that contain this machine's home directory; export again on another machine")
+	}
 	cfg.Permissions = append(cfg.Permissions, denyAlwaysRules(p)...)
+	cfg.Permissions = append(cfg.Permissions, protected...)
 	for _, agent := range slices.Sorted(maps.Keys(p.Agents)) {
 		role := p.Roles[p.Agents[agent]]
 		out, skipped := agentRules(p, role)
+		if !role.IgnoreProtectedPaths {
+			out = append(out, protected...)
+			if !role.Unrestricted() {
+				out = append(out, segments...)
+			}
+		}
 		cfg.Agents[agent] = AgentRules{Permissions: out}
 		if role.Unrestricted() {
 			notes = append(notes, fmt.Sprintf("agent %s: role %s is unrestricted, exporting only the literal deny_always patterns as best effort; quoting, environment prefixes and wrapper commands can get around them, so OpenCode does not enforce the deny_always floor for this agent", agent, role.Name))
@@ -231,6 +248,52 @@ func denyVariants(e policy.Entry) []Rule {
 
 func gitGlobalOptionsPattern(e policy.Entry) string {
 	return gitCommand + " * " + strings.Join(e.Tokens[1:], " ") + trailingAny
+}
+
+// protectedPathRules denies every command text containing a spelling of a protected path; it reports whether an absolute form spells out the home directory.
+func protectedPathRules(p *policy.Policy) ([]Rule, bool) {
+	var out []Rule
+	homeForms := false
+	for _, pp := range p.ProtectedPaths {
+		var forms []string
+		if path.IsAbs(pp.Path) {
+			forms = append(forms, pp.Path)
+		}
+		rel, ok := strings.CutPrefix(pp.Path, policy.TildePrefix)
+		if !ok && p.Home.Dir != "" {
+			rel, ok = strings.CutPrefix(pp.Path, p.Home.Dir+pathSep)
+			homeForms = homeForms || ok
+		}
+		if ok {
+			forms = append(forms, policy.TildePrefix+rel, homeVarShort+pathSep+rel, homeVarBraced+pathSep+rel)
+		}
+		for _, form := range forms {
+			out = append(out, deny(matchAnyText+form+matchAnyText))
+		}
+	}
+	return out, homeForms
+}
+
+// protectedSegmentRules denies any command text that mentions the home-relative segments (or the last segment outside home) of a protected path, which catches spellings the textual forms miss such as "$HOME"/.ssh and ../.ssh.
+func protectedSegmentRules(p *policy.Policy) []Rule {
+	var out []Rule
+	seen := map[string]bool{}
+	for _, pp := range p.ProtectedPaths {
+		seg, ok := strings.CutPrefix(pp.Path, policy.TildePrefix)
+		if !ok && p.Home.Dir != "" {
+			seg, ok = strings.CutPrefix(pp.Path, p.Home.Dir+pathSep)
+		}
+		if !ok {
+			seg = path.Base(pp.Path)
+		}
+		seg = strings.Trim(seg, pathSep)
+		if seg == "" || seen[seg] {
+			continue
+		}
+		seen[seg] = true
+		out = append(out, deny(matchAnyText+seg+matchAnyText))
+	}
+	return out
 }
 
 // denyAlwaysRules also covers git global options and an xargs wrapper, which the engine looks through.

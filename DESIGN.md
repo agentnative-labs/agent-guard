@@ -18,7 +18,7 @@ agent-guard is one policy, one decision engine, and thin adapters per harness. A
 
 ## Non-goals (v1)
 
-- File read, edit and write tools. Harness-native permissions already cover them (tool lists, protected paths).
+- File read, edit and write tools. Harness-native permissions already cover them (tool lists, protected paths); agent-guard's `protected_paths` applies to shell commands only.
 - Which agent may call which subagent.
 - Network or MCP policy.
 - OS-level sandboxing. agent-guard is a guardrail against accidental writes, not a security boundary against a hostile process.
@@ -46,6 +46,8 @@ agent-guard hook HARNESS [--agent NAME]     entry point the harnesses call; read
                                             --agent is the identity when the payload carries none
                                             HARNESS is claude, codex, pi or generic (neutral contract, see below)
 agent-guard export HARNESS [--cwd DIR]      write native per-agent permission rules to stdout (opencode only)
+agent-guard path [--dir]                    print the global policy file path (or its directory with --dir)
+agent-guard edit                            open the global policy in $VISUAL or $EDITOR, then validate it
 agent-guard init [DIR]                      write a starter repository policy file at the project root of DIR (default .)
 agent-guard trust [DIR]                     approve the repository policy file in DIR (default .)
 agent-guard untrust [DIR]
@@ -82,11 +84,11 @@ Without `--harness`, `install`, `uninstall` and `doctor` process only detected h
 | OpenCode | Export only: `agent-guard export opencode` prints per-agent native permission rules as JSON, notes on stderr | No: the plugin hook does not expose the calling agent | See below |
 | Gemini CLI | Not implemented. Its `BeforeTool` hook exists and carries no agent identity | No | |
 
-OpenCode export is lossy by design and never allows more than the engine does. Restricted roles are exported as a deny-all base followed by their allow entries, the rule-governed commands that patterns can express (`git` read-only, `rg` without `--pre`), the role deny entries, quoting guards, and a deny for shell separators and substitution characters. Skipped, and reported on stderr: allow entries with pattern characters, allow entries shadowed by a deny entry, and rule-governed commands other than those two. If OpenCode matches whole command strings, restricted roles lose pipelines and lists. Unrestricted roles get only the literal `deny_always` patterns, a best-effort floor that quoting or wrappers can get around, so OpenCode does not enforce the floor for them.
+OpenCode export is lossy by design and, for restricted roles, never allows more than the engine does, except for two protected path cases (unquoted globs such as `~/.s*/id_rsa`, and relative names reached only through the working directory). Restricted roles are exported as a deny-all base followed by their allow entries, the rule-governed commands that patterns can express (`git` read-only, `rg` without `--pre`), the role deny entries, quoting guards, and a deny for shell separators and substitution characters. Skipped, and reported on stderr: allow entries with pattern characters, allow entries shadowed by a deny entry, and rule-governed commands other than those two. If OpenCode matches whole command strings, restricted roles lose pipelines and lists. Unrestricted roles get only the literal `deny_always` patterns, a best-effort floor that quoting or wrappers can get around, so OpenCode does not enforce the floor for them. The top level and every agent whose role is not exempt also get `*FORM*` denies for the `~/`, `$HOME/`, `${HOME}/` and absolute forms of each protected path, last; these are textual and the absolute forms tie the output to this machine's home directory. Restricted, non-exempt agents also get one `*SEGMENTS*` deny per protected path after those, where SEGMENTS is the path relative to home (or the last path segment outside home), which catches quote splicing such as `"$HOME"/.ssh` and `../.ssh` at the price of denying any command that mentions such a name. Unrestricted agents, exempt agents and the top level keep the textual forms only.
 
 ## Policy
 
-The built-in policy ships roles only (`readonly`, `writer`, `unrestricted`): no `agents`, no `deny_always`. The global policy at `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured) is created from a commented starter on first use; every example in it is commented out until the user enables it.
+The built-in policy ships roles (`readonly`, `writer`, `unrestricted`) and default protected paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`): no `agents`, no `deny_always`. The global policy at `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured) is created from a commented starter on first use; every example in it is commented out until the user enables it.
 
 ```yaml
 version: 1
@@ -129,6 +131,8 @@ Global roles may use `extends: ROLE`, with the same semantics and implementation
 Allow and deny entries match on parsed argv as token prefixes (`git diff` matches `git diff --stat`, not `git difftool`). `*` means any command. A role with an allow `*` is unrestricted.
 
 Layers extend each other: an entry of a higher layer is added to the role, and when several entries match a command the one from the highest layer wins, with deny winning within a layer and then the longer entry. `deny_always` is a separate floor, defined only in the built-in and global files. It is checked first for every role, matches `git` with its global options skipped (`git -C x push` matches `git push`), and also checks the command run by `xargs`.
+
+`protected_paths` is checked together with `deny_always`, before role entries and rules, for every role whose `ignore_protected_paths` is not true (only the built-in `unrestricted` sets it; `extends` inherits it unless the child sets its own). Like `deny_always`, it comes from the built-in and global files only, layers append, and project layers cannot decode either key. The check works on command text and never touches the file system: the parser collects every word it walks (arguments, assignment values, loop and case words, array elements, redirection targets; not heredoc bodies) with quoting removed, `$HOME` in any form as a home marker, other expansions as an opaque marker, a leading unquoted tilde kept, and unquoted braces expanded up to a limit. A word is denied when it resolves (home expanded, relative words joined with the cwd and with `cd`/`pushd` targets, globs compared segment by segment) to a protected path or below, or when its text contains a spelling of one (absolute, `~/`, `~USER/`, `$HOME`) at a segment boundary. Comparisons ignore case. The home directory is read once at load from the environment; when it is unknown, only home-relative spellings match. A parent of a protected path (`ls ~`) is not denied.
 
 ## Project overrides
 

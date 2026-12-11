@@ -15,6 +15,7 @@ const (
 	KindRedirect     FindingKind = "redirect"
 	KindFunction     FindingKind = "function definition"
 	KindPayloadDepth FindingKind = "payload nesting"
+	KindPayloadParse FindingKind = "unparsable payload"
 	// The parser keeps an extended glob body as raw text, so a substitution inside it is not visible.
 	KindExtGlob FindingKind = "extended glob"
 	// Bash evaluates array subscripts inside these, so a variable value can run a command.
@@ -77,9 +78,13 @@ type Analysis struct {
 	// their place; only their Assigns still need a check.
 	ShellPrefixes []Command
 	Findings      []Finding
+	// PathWords are all words the walk visits, outside commands too (assignments, loop lists, redirection targets), except heredoc bodies.
+	PathWords []PathWord
+	// DirChanges are the path texts of cd and pushd targets, the bases of relative paths.
+	DirChanges []string
 }
 
-// Analyze returns commands and findings in source order. A parse error is returned as is.
+// Analyze returns commands and findings in source order. A parse error is returned as is; one inside a nested payload is a KindPayloadParse finding.
 func Analyze(src string) (Analysis, error) {
 	var out Analysis
 	err := analyze(src, 0, &out)
@@ -92,22 +97,20 @@ func analyze(src string, depth int, out *Analysis) error {
 	if err != nil {
 		return err
 	}
-	w := &walker{src: src, depth: depth, out: out}
+	w := &walker{src: src, depth: depth, out: out, heredocs: map[*syntax.Word]bool{}}
 	syntax.Walk(file, w.visit)
-	return w.err
+	return nil
 }
 
 type walker struct {
 	src   string
 	depth int
 	out   *Analysis
-	err   error
+	// heredocs are body words: data, not paths; substitutions inside them are still walked.
+	heredocs map[*syntax.Word]bool
 }
 
 func (w *walker) visit(node syntax.Node) bool {
-	if w.err != nil {
-		return false
-	}
 	switch n := node.(type) {
 	case *syntax.CallExpr:
 		w.call(n)
@@ -122,7 +125,14 @@ func (w *walker) visit(node syntax.Node) bool {
 	case *syntax.ArithmCmd, *syntax.LetClause, *syntax.TestClause, *syntax.ArithmExp:
 		w.finding(KindArithmetic, node)
 	case *syntax.Redirect:
+		if n.Hdoc != nil {
+			w.heredocs[n.Hdoc] = true
+		}
 		w.redirect(n)
+	case *syntax.Word:
+		if !w.heredocs[n] {
+			w.pathWord(n)
+		}
 	}
 	return true
 }
@@ -149,6 +159,9 @@ func (w *walker) call(n *syntax.CallExpr) {
 	}
 	source := w.slice(n.Args[0].Pos(), n.End())
 	assigns := assignNames(n.Assigns)
+	if i, ok := dirChangeIndex(words); ok {
+		w.out.DirChanges = append(w.out.DirChanges, dirChange(n.Args[i+1:], words[i+1:]))
+	}
 	if payload, ok := shellPayload(words); ok {
 		if len(assigns) > 0 {
 			w.out.ShellPrefixes = append(w.out.ShellPrefixes, Command{Words: words, Assigns: assigns, Source: w.slice(n.Pos(), n.End())})
@@ -189,7 +202,10 @@ func (w *walker) nested(payload, source string) {
 		w.out.Findings = append(w.out.Findings, Finding{Kind: KindPayloadDepth, Source: source})
 		return
 	}
-	w.err = analyze(payload, w.depth+1, w.out)
+	// A payload that does not parse must not discard what the outer command already contributed.
+	if err := analyze(payload, w.depth+1, w.out); err != nil {
+		w.out.Findings = append(w.out.Findings, Finding{Kind: KindPayloadParse, Source: source})
+	}
 }
 
 func shellPayload(words []Word) (string, bool) {

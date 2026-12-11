@@ -15,7 +15,7 @@ const (
 	xargsCommand = "xargs"
 )
 
-// Decide returns the decision for command. cwd is carried for later slices and does not affect the result yet.
+// Decide returns the decision for command. cwd is the base of relative paths for protected paths; empty means none.
 func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 	roleName := p.RoleFor(agent)
 	d := Decision{Agent: agent, Role: roleName, Cwd: cwd, Verdict: VerdictAllowed}
@@ -28,6 +28,12 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 
 	analysis, err := shell.Analyze(command)
 	if err != nil {
+		// Without a parse, only the text test can run; it keeps a parse error from hiding a protected path.
+		if !role.IgnoreProtectedPaths {
+			for _, x := range newProtectedMatcher(p, cwd, nil).textDenials(command) {
+				d.add(x)
+			}
+		}
 		if role.Unrestricted() {
 			d.add(Explanation{Subject: SubjectParse, Source: command, Verdict: VerdictAllowed, Layer: ev.wildcardLayer(), Matched: policy.Wildcard, Reason: "not analysed: " + err.Error()})
 			return d
@@ -36,6 +42,15 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 		return d
 	}
 
+	if !role.IgnoreProtectedPaths {
+		m := newProtectedMatcher(p, cwd, analysis.DirChanges)
+		if m.tooManyBases {
+			d.deny(Explanation{Subject: SubjectProtectedPath, Source: command, Reason: reasonTooManyDirChanges()})
+		}
+		for _, x := range m.denials(analysis.PathWords) {
+			d.add(x)
+		}
+	}
 	for _, cmd := range analysis.Commands {
 		d.add(ev.command(cmd))
 	}

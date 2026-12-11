@@ -30,6 +30,8 @@ commands:
                                               for a hand-written shim: command, cwd, agent)
   export HARNESS [--cwd DIR]                  write native per-agent permission rules as JSON to stdout
                                               (supported: opencode); lossy, what patterns cannot express is denied
+  path [--dir]                                print the global policy file path (or its directory with --dir)
+  edit                                        open the global policy in $VISUAL or $EDITOR, then validate it
   version                                     print the version (also --version)
   init [DIR]                                  write a starter .agent-guard.yaml at the project root (default .)
   trust [DIR]                                 review and approve the project's .agent-guard.yaml (default .)

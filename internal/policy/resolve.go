@@ -176,7 +176,7 @@ func (l Loaded) merge(key string, repoLayer *ProjectLayer) (*Policy, error) {
 	for i := range sources {
 		sources[i].File.Projects = nil
 	}
-	p, err := Merge(append(sources, layers...)...)
+	p, err := MergeWithHome(l.home, append(sources, layers...)...)
 	if err != nil {
 		return nil, fmt.Errorf("project %s: %w", key, err)
 	}

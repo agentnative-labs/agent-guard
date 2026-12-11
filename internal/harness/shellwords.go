@@ -30,6 +30,9 @@ const (
 	modeDouble
 )
 
+// SplitWords is splitWords for callers outside the package.
+func SplitWords(s string) ([]string, bool) { return splitWords(s) }
+
 // splitWords splits a command into words the way sh does for quoting and escapes. Anything else that sh would interpret (expansions, operators, globs) or an unterminated quote reports false.
 func splitWords(s string) ([]string, bool) {
 	var (

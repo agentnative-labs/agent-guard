@@ -2,7 +2,9 @@
 
 agent-guard is one policy and one decision engine for the shell commands that AI coding agents run. You write the rules once, map each agent (architect, explorer, implementer, and so on) to a role, and a thin adapter per harness asks agent-guard before every shell command.
 
-It is a guardrail against accidental writes, not a security sandbox. It does not stop a hostile process, and it does not cover file edit tools, network access or MCP tools. See [Limitations](#limitations).
+It also keeps agent commands away from protected paths (by default `~/.ssh`, `~/.aws`, `~/.gnupg` and `~/.config/gh`), judged on the command text alone.
+
+It is a guardrail against accidental writes and careless reads, not a security sandbox. It does not stop a hostile process, and it does not cover file edit tools, network access or MCP tools. See [Limitations](#limitations).
 
 ## How it works
 
@@ -62,7 +64,7 @@ The binary is `bin/agent-guard`. The installed hooks store the binary's absolute
    agent-guard install
    ```
 
-3. Edit `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured). It is created on first use with commented examples; map your agents to roles there. See [Policy](#policy).
+3. Run `agent-guard edit` to edit `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured) in `$VISUAL` or `$EDITOR` and validate it afterwards; `agent-guard path` prints the location. GUI editors need a wait flag, for example `export EDITOR="code --wait"`. The file is created on first use with commented examples; map your agents to roles there. See [Policy](#policy).
 
 4. Check that every hook is wired and a sample decision works:
 
@@ -88,8 +90,8 @@ More options:
 The global policy lives at `~/.config/agent-guard/policy.yaml`. The built-in roles are:
 
 - `readonly`: a fixed allowlist of read commands (`ls`, `cat`, `grep`, `jq`, and others), with argument-aware rules for `git` (read-only subcommands), `sed` (print scripts only), `awk`, `xargs`, `sort`, `uniq`, `yq`, `fd`, `rg` and `file`.
-- `writer`: every command allowed.
-- `unrestricted`: every command allowed.
+- `writer`: every command allowed, except commands that name a protected path.
+- `unrestricted`: every command allowed, protected paths included (`ignore_protected_paths: true`).
 
 A session with no agent identity, or an agent that is not mapped, uses `default_role`, which is `unrestricted` unless you change it.
 
@@ -104,6 +106,12 @@ deny_always:
   - git push
   - git commit
   - git reset --hard
+  # ... the starter lists more: other git writes, package publishing, kubectl
+
+# Paths no agent command may name; added to the built-in list.
+protected_paths:
+  - ~/.kube
+  - ~/.docker/config.json
 
 # Extend the built-in roles or define new ones.
 roles:
@@ -116,6 +124,9 @@ roles:
     extends: readonly
     rules:
       curl: fetch-only
+  admin:
+    extends: writer
+    ignore_protected_paths: true
 
 # Map agent names (the harness's agent type) to roles.
 agents:
@@ -140,6 +151,8 @@ A role defined with `extends` (here `researcher`) inherits the final allow entri
 A role maps a command to a rule under `rules:`. The rule names are `read-only` (git), `print-only` (sed), `no-exec-no-redirect` (awk), `inner-command-checked` (xargs), `stdin-only` (uniq), `no-output-file` (sort), `no-inplace` (yq), `no-exec` (fd), `no-preprocessor` (rg), `no-compile` (file) and `fetch-only` (curl). `fetch-only` is opt-in and not part of the built-in `readonly` role: it limits curl to read-only HTTP(S) fetches from an allowlist of options, so network access stays your decision. URLs must be written with an explicit `http://` or `https://` scheme and without braces or brackets. An explicit allow entry for a command still wins over its rule.
 
 `deny_always` is a floor that applies to every role, including `unrestricted`. It is checked first, it matches `git` with its global options skipped (`git -C x push` matches `git push`), it also checks the command run by `xargs`, and it can only be set in the built-in and global policies, never by a project.
+
+`protected_paths` lists directories and files that no agent command may name. The built-in list is `~/.ssh`, `~/.aws`, `~/.gnupg` and `~/.config/gh`; entries in the global policy are added to it (built-in entries cannot be removed), each entry must be absolute or start with `~/`, and neither the root nor the home directory itself is accepted. Protected paths are checked next to `deny_always`, before allow entries and rules, for every role that does not set `ignore_protected_paths: true`, so they also apply to `writer` and to roles that allow `*`. Only the built-in `unrestricted` role is exempt by default, which leaves the main session (default role `unrestricted`) unaffected. A role defined with `extends` inherits `ignore_protected_paths` from its parent unless it sets its own value. Neither key can be set by a project. A command is denied when any word names a protected path or something under it: an argument, an attached option value (`--key=~/.ssh/id`), an assignment, a loop list or a redirection target, written with `~`, `$HOME`, `~USER`, the absolute path, a brace expansion, a glob such as `~/.s*/id_rsa`, or a relative path from the working directory or a `cd` target. Matching ignores case.
 
 Allow and deny entries match on the parsed command as token prefixes: `git diff` matches `git diff --stat` but not `git difftool`. `*` means any command, and a role that allows `*` is unrestricted.
 
@@ -273,6 +286,8 @@ hook HARNESS [--agent NAME]                 harness entry point, reads the hook 
                                             for a hand-written shim: command, cwd, agent)
 export HARNESS [--cwd DIR]                  write native per-agent permission rules as JSON to stdout
                                             (supported: opencode); lossy, what patterns cannot express is denied
+path [--dir]                                print the global policy file path (or its directory with --dir)
+edit                                        open the global policy in $VISUAL or $EDITOR, then validate it
 version                                     print the version (also --version)
 init [DIR]                                  write a starter .agent-guard.yaml at the project root (default .)
 trust [DIR]                                 review and approve the project's .agent-guard.yaml (default .)
@@ -283,7 +298,12 @@ untrust [DIR]                               remove the approvals of the project'
 
 - It is not a sandbox. It guards shell commands that an agent sends through the hook; it does not cover file edit tools, network or MCP tools, and a determined process can get around it.
 - An agent with a `writer` or `unrestricted` role can edit the policy file, or a repository file, itself.
-- The OpenCode export is lossy: it never allows more than the engine does, but restricted roles lose some commands that patterns cannot express, and unrestricted roles get only the literal `deny_always` patterns as a best-effort floor that quoting or wrappers can get around.
+- The OpenCode export is lossy: for restricted roles the export never allows more than the engine does, except for two protected path cases: unquoted globs such as `~/.s*/id_rsa`, and relative names reached only through the working directory. Restricted roles also lose some commands that patterns cannot express, and unrestricted roles get only the literal `deny_always` patterns as a best-effort floor that quoting or wrappers can get around. Protected paths are exported as text patterns (`~/`, `$HOME/`, `${HOME}/` and absolute forms); restricted roles additionally deny any command that mentions the home-relative name of a protected path (for example `.ssh`), which over-denies on purpose.
+- Protected paths are checked on the command text only. There is no symlink resolution, and a path held in a variable other than `HOME`, built by a command substitution, or passed through `xargs` is not seen. Programs that read those directories by themselves (`ssh`, `aws`, `gh`, `git` over SSH) are not blocked.
+- A command on a parent of a protected path is not blocked: `grep -r x ~`, `rg foo ~` or `tar czf home.tgz ~` can still read inside it.
+- Relative paths are resolved against the working directory the harness reports and against `cd` and `pushd` targets in the same command. When the working directory is the home directory, a relative word such as `.ssh` is denied in any position.
+- A role that allows `*` and is not exempt still allows a command that cannot be parsed, because no path can be collected from it.
+- Harness file tools (read, edit) are not covered by agent-guard, protected paths included; use the harness's own permissions for them.
 - Codex CLI runs the command when its hook fails or times out, so there agent-guard fails open. Codex also only runs a hook after you trust it with `/hooks`.
 - Not yet verified against the real tools: the Codex hook payload shape and the effect of exit 2 in a real session, whether OpenCode matches whole command strings or each command of a pipeline, and the pi extension inside a real pi session.
 - curl reads `~/.curlrc` by itself unless `-q` is given as the first option, so options set there (such as an output file) are not seen by the `fetch-only` rule.

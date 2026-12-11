@@ -111,6 +111,7 @@ type Loaded struct {
 	Created bool
 
 	base []Source
+	home Home
 }
 
 // Load merges the built-in policy with the global file. A missing global file is created from the starter and is not an error; an unreadable or invalid one is.
@@ -123,7 +124,12 @@ func Load() (Loaded, error) {
 }
 
 func LoadFrom(globalPath string) (Loaded, error) {
-	res := Loaded{Path: globalPath}
+	return LoadFromWithHome(globalPath, CurrentHome())
+}
+
+// LoadFromWithHome is LoadFrom with the home directory protected paths are resolved against.
+func LoadFromWithHome(globalPath string, home Home) (Loaded, error) {
+	res := Loaded{Path: globalPath, home: home}
 	builtin, err := Builtin()
 	if err != nil {
 		return res, err
@@ -144,13 +150,21 @@ func LoadFrom(globalPath string) (Loaded, error) {
 		return res, err
 	}
 
-	p, err := Merge(sources...)
+	p, err := MergeWithHome(home, sources...)
 	if err != nil {
 		return res, fmt.Errorf("%s: %w", globalPath, err)
 	}
 	res.Policy = p
 	res.base = sources
 	return res, nil
+}
+
+// EnsureStarter creates the starter at path when no file is there, without reading or validating anything; it reports whether this call created it.
+func EnsureStarter(path string) bool {
+	if _, err := os.Stat(path); err == nil {
+		return false
+	}
+	return createStarter(path)
 }
 
 // createStarter publishes the starter with a hard link so a concurrent reader never sees a partial file and an existing file is never replaced. It reports whether this call created the file; failure is not an error because the starter decides nothing.

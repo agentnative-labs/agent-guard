@@ -1,6 +1,12 @@
 version: 1
 default_role: unrestricted
 
+protected_paths:
+  - ~/.ssh
+  - ~/.aws
+  - ~/.gnupg
+  - ~/.config/gh
+
 roles:
   readonly:
     allow:
@@ -44,3 +50,4 @@ roles:
     allow: ["*"]
   unrestricted:
     allow: ["*"]
+    ignore_protected_paths: true

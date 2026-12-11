@@ -52,6 +52,8 @@ var usageTable = []usageEntry{
 		"write native per-agent permission rules as JSON to stdout",
 		"(supported: opencode); lossy, what patterns cannot express is denied",
 	}},
+	{cmdPath, "[--dir]", []string{"print the global policy file path (or its directory with --dir)"}},
+	{cmdEdit, "", []string{"open the global policy in $VISUAL or $EDITOR, then validate it"}},
 	{cmdVersion, "", []string{"print the version (also " + flagVersion + ")"}},
 	{cmdInit, "[DIR]", []string{"write a starter .agent-guard.yaml at the project root (default .)"}},
 	{cmdTrust, "[DIR]", []string{"review and approve the project's .agent-guard.yaml (default .)"}},

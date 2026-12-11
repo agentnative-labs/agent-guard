@@ -80,6 +80,17 @@ func RenderUsage(rows []UsageRow) string {
 	return renderUsage(ui.New(io.Discard, false), table)
 }
 
+// EditorRunner is the signature of the editor runner tests inject.
+type EditorRunner = editorRunner
+
+// SetEditorRunner replaces the editor runner for the duration of the test.
+func SetEditorRunner(t *testing.T, r EditorRunner) {
+	t.Helper()
+	orig := runEditor
+	runEditor = r
+	t.Cleanup(func() { runEditor = orig })
+}
+
 // SetStdinIsTerminal replaces the terminal check for the duration of the test.
 func SetStdinIsTerminal(t *testing.T, isTerminal bool) {
 	t.Helper()

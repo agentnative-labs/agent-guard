@@ -75,6 +75,23 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestCheckProtectedPath(t *testing.T) {
+	cfg := setup(t, policyYAML)
+	t.Setenv("HOME", filepath.Join(cfg, "home"))
+	code, out, errOut := run("check", "--agent", "implementer", "--cwd", cfg, "--", "cat ~/.aws/credentials")
+	if code != cli.ExitFailed {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{"denied (agent implementer, role writer)", `denied: role writer, protected path "~/.aws/credentials": `, "built-in protected_paths ~/.aws", "ask the user"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q lacks %q", out, want)
+		}
+	}
+	if code, out, _ := run("check", "--cwd", cfg, "--", "cat ~/.aws/credentials"); code != cli.ExitOK {
+		t.Errorf("the unrestricted default role is exempt: %q", out)
+	}
+}
+
 func TestCheckUsageAndPolicyErrors(t *testing.T) {
 	setup(t, policyYAML)
 	if code, _, errOut := run("check", "--agent", "explorer"); code != cli.ExitError || errOut == "" {

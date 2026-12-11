@@ -11,6 +11,26 @@ default_role: unrestricted
 #   - git push
 #   - git commit
 #   - git reset --hard
+#   - git add
+#   - git checkout
+#   - git switch
+#   - git restore
+#   - git rebase
+#   - git merge
+#   - git cherry-pick
+#   - git stash
+#   - git pull
+#   - git clean
+#   - npm publish
+#   - pnpm publish
+#   - yarn publish
+#   - kubectl
+
+## Directories and files no agent command may name, unless its role sets ignore_protected_paths. Entries are absolute or start with ~/ and add to the built-in list.
+## The built-in list already covers ~/.ssh, ~/.aws, ~/.gnupg and ~/.config/gh.
+# protected_paths:
+#   - ~/.kube
+#   - ~/.docker/config.json
 
 ## Extend the built-in readonly role: allow entries are token prefixes, deny entries win over allow.
 # roles:
@@ -25,6 +45,10 @@ default_role: unrestricted
 ## The fetch-only rule limits curl to read-only HTTP(S) fetches: no output files, no uploads or request bodies.
 #     rules:
 #       curl: fetch-only
+## ignore_protected_paths: true exempts a role from protected_paths; children inherit it through extends. The built-in unrestricted role already has it.
+#   admin:
+#     extends: writer
+#     ignore_protected_paths: true
 
 ## Map agent names (the harness's agent_type) to roles; other sessions use default_role.
 # agents:

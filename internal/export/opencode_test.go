@@ -296,7 +296,7 @@ func TestRawFormsAreDenied(t *testing.T) {
 	}
 }
 
-func TestUnrestrictedAgentGetsOnlyDenyAlways(t *testing.T) {
+func TestUnrestrictedAgentGetsOnlyTextualDenyRules(t *testing.T) {
 	cfg, notes := export.OpenCode(mergeLayers(t, basePolicy))
 	got := cfg.Agents[writerAgent].Permissions
 	if len(got) == 0 {

@@ -53,10 +53,14 @@ type RuleRef struct {
 }
 
 type ResolvedRole struct {
-	Name  string
-	Allow []Entry
-	Deny  []Entry
-	Rules map[string]RuleRef
+	Name                 string
+	Allow                []Entry
+	Deny                 []Entry
+	Rules                map[string]RuleRef
+	IgnoreProtectedPaths bool
+
+	// ignoreSet records that a layer set IgnoreProtectedPaths on this role, so extends does not overwrite it.
+	ignoreSet bool
 }
 
 // Unrestricted reports whether the role allows any command.
@@ -71,10 +75,13 @@ func (r *ResolvedRole) Unrestricted() bool {
 
 // Policy is the merge of all layers.
 type Policy struct {
-	DefaultRole string
-	DenyAlways  []Entry
-	Roles       map[string]*ResolvedRole
-	Agents      map[string]string
+	DefaultRole    string
+	DenyAlways     []Entry
+	ProtectedPaths []ProtectedPath
+	// Home is what ProtectedPaths were normalized with; matching expands `~` and $HOME with the same value.
+	Home   Home
+	Roles  map[string]*ResolvedRole
+	Agents map[string]string
 }
 
 // RoleFor returns the role name for an agent; an unknown or empty agent gets the default role.
@@ -92,9 +99,15 @@ type Source struct {
 	Project ProjectLayer
 }
 
-// Merge validates each source and merges them; sources must be ordered from lowest to highest layer.
+// Merge is MergeWithHome with an unknown home directory.
 func Merge(sources ...Source) (*Policy, error) {
+	return MergeWithHome(Home{}, sources...)
+}
+
+// MergeWithHome validates each source and merges them; sources must be ordered from lowest to highest layer.
+func MergeWithHome(home Home, sources ...Source) (*Policy, error) {
 	p := &Policy{
+		Home:   home,
 		Roles:  map[string]*ResolvedRole{},
 		Agents: map[string]string{},
 	}
@@ -112,7 +125,7 @@ func Merge(sources ...Source) (*Policy, error) {
 		if err := p.apply(s, parents); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Layer, err)
 		}
-		if err := validateProjectEntries(sources[:i+1]); err != nil {
+		if err := validateProjectEntries(home, sources[:i+1]); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Layer, err)
 		}
 	}
@@ -141,6 +154,13 @@ func (p *Policy) apply(s Source, parents map[string]string) error {
 			return fmt.Errorf("deny_always: %w", err)
 		}
 		p.DenyAlways = append(p.DenyAlways, e)
+	}
+	for _, text := range s.File.ProtectedPaths {
+		pp, err := newProtectedPath(text, s.Layer, p.Home)
+		if err != nil {
+			return fmt.Errorf("%s: %w", protectedKey, err)
+		}
+		p.ProtectedPaths = append(p.ProtectedPaths, pp)
 	}
 	for name, role := range s.File.Roles {
 		resolved := p.Roles[name]
@@ -281,6 +301,9 @@ func (p *Policy) inherit(parents map[string]string) {
 		rules := maps.Clone(parent.Rules)
 		maps.Copy(rules, child.Rules)
 		child.Rules = rules
+		if !child.ignoreSet {
+			child.IgnoreProtectedPaths = parent.IgnoreProtectedPaths
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(parents)) {
 		resolve(name)
@@ -288,7 +311,7 @@ func (p *Policy) inherit(parents map[string]string) {
 }
 
 // validateProjectEntries checks every `projects:` entry of the last source against the layers up to it, so no repository file can make the global policy invalid.
-func validateProjectEntries(base []Source) error {
+func validateProjectEntries(home Home, base []Source) error {
 	projects := base[len(base)-1].File.Projects
 	if len(projects) == 0 {
 		return nil
@@ -298,7 +321,7 @@ func validateProjectEntries(base []Source) error {
 		stripped[i].File.Projects = nil
 	}
 	for _, key := range slices.Sorted(maps.Keys(projects)) {
-		if _, err := Merge(append(stripped, Source{Layer: LayerProjectEntry, Project: projects[key]})...); err != nil {
+		if _, err := MergeWithHome(home, append(stripped, Source{Layer: LayerProjectEntry, Project: projects[key]})...); err != nil {
 			return fmt.Errorf("projects entry %q: %w", key, err)
 		}
 	}
@@ -330,6 +353,9 @@ func extendRole(dst *ResolvedRole, src Role, layer Layer) error {
 	}
 	for command, rule := range src.Rules {
 		dst.Rules[command] = RuleRef{Name: rule, Layer: layer}
+	}
+	if src.IgnoreProtectedPaths != nil {
+		dst.IgnoreProtectedPaths, dst.ignoreSet = *src.IgnoreProtectedPaths, true
 	}
 	return nil
 }

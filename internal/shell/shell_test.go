@@ -144,10 +144,24 @@ func TestAssignmentPrefixes(t *testing.T) {
 }
 
 func TestAnalyzeParseError(t *testing.T) {
-	for _, src := range []string{"echo 'open", "if x", "bash -c 'echo \"open'"} {
+	for _, src := range []string{"echo 'open", "if x"} {
 		if _, err := shell.Analyze(src); err == nil {
 			t.Errorf("%q: expected a parse error", src)
 		}
+	}
+}
+
+func TestAnalyzeNestedParseErrorIsFinding(t *testing.T) {
+	got, err := shell.Analyze("cat ~/x; bash -c 'echo \"open'; ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []shell.Finding{{Kind: shell.KindPayloadParse, Source: `bash -c 'echo "open'`}}
+	if !reflect.DeepEqual(got.Findings, want) {
+		t.Errorf("findings %+v, want %+v", got.Findings, want)
+	}
+	if len(got.Commands) != 2 || len(got.PathWords) == 0 || got.PathWords[1].Texts[0] != "~/x" {
+		t.Errorf("the outer analysis must be kept: %+v %+v", got.Commands, got.PathWords)
 	}
 }
 

@@ -8,12 +8,14 @@ const Wildcard = "*"
 
 // File is the on-disk schema of one policy layer.
 type File struct {
-	Version     int                     `yaml:"version"`
-	DefaultRole string                  `yaml:"default_role"`
-	DenyAlways  []string                `yaml:"deny_always"`
-	Roles       map[string]Role         `yaml:"roles"`
-	Agents      map[string]string       `yaml:"agents"`
-	Projects    map[string]ProjectLayer `yaml:"projects"`
+	Version     int      `yaml:"version"`
+	DefaultRole string   `yaml:"default_role"`
+	DenyAlways  []string `yaml:"deny_always"`
+	// ProtectedPaths has no counterpart in ProjectLayer, so strict decoding keeps project layers from changing it.
+	ProtectedPaths []string                `yaml:"protected_paths"`
+	Roles          map[string]Role         `yaml:"roles"`
+	Agents         map[string]string       `yaml:"agents"`
+	Projects       map[string]ProjectLayer `yaml:"projects"`
 }
 
 // Role extends an existing role or, with Extends, defines a new one that inherits from another.
@@ -22,6 +24,8 @@ type Role struct {
 	Allow   []string          `yaml:"allow"`
 	Deny    []string          `yaml:"deny"`
 	Rules   map[string]string `yaml:"rules"`
+	// IgnoreProtectedPaths is a pointer so an unset value can inherit from the parent role.
+	IgnoreProtectedPaths *bool `yaml:"ignore_protected_paths"`
 }
 
 // ProjectLayer is the schema shared by a repository file and a `projects:` entry of the global policy.

@@ -72,7 +72,7 @@ func TestStarterExamplesAreValid(t *testing.T) {
 	if _, err := policy.Merge(mustBuiltin(t), policy.Source{Layer: policy.LayerGlobal, File: file}); err != nil {
 		t.Fatalf("uncommented starter does not validate: %v", err)
 	}
-	for _, key := range []string{"deny_always", "roles", "agents", "projects"} {
+	for _, key := range []string{"deny_always", "protected_paths", "roles", "agents", "projects"} {
 		if !strings.Contains(strings.Join(out, "\n"), "\n"+key+":") {
 			t.Errorf("example for %s missing", key)
 		}

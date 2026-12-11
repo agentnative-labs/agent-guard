@@ -30,6 +30,9 @@ const (
 	cmdTrust   = "trust"
 	cmdUntrust = "untrust"
 
+	cmdPath = "path"
+	cmdEdit = "edit"
+
 	cmdExport   = "export"
 	cmdVersion  = "version"
 	flagVersion = "--version"
@@ -49,6 +52,9 @@ var handlers = map[string]handler{
 	cmdInit:    runInit,
 	cmdTrust:   runTrust,
 	cmdUntrust: runUntrust,
+
+	cmdPath: runPath,
+	cmdEdit: runEdit,
 
 	cmdExport:   runExport,
 	cmdVersion:  runVersion,

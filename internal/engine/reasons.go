@@ -8,9 +8,11 @@ import (
 )
 
 const (
-	guidance       = "For reads, use an allowlisted read command; for file changes, delegate to a writer agent."
-	guidanceFloor  = "This is blocked for every role; do not retry it, ask the user to run it."
-	hintSingleQuot = "put literal backticks and `$` inside single quotes"
+	guidance      = "For reads, use an allowlisted read command; for file changes, delegate to a writer agent."
+	guidanceFloor = "This is blocked for every role; do not retry it, ask the user to run it."
+	// Wording targets the model: a protected path must not be reached by a different command either.
+	guidanceProtected = "Do not retry it and do not look for another way to read this path; ask the user."
+	hintSingleQuot    = "put literal backticks and `$` inside single quotes"
 )
 
 func reasonNotAllowed(name string) string {
@@ -23,6 +25,14 @@ func reasonDenyEntry(e policy.Entry) string {
 
 func reasonDenyAlways(e policy.Entry) string {
 	return fmt.Sprintf("matches the deny_always entry %q (%s). %s", e.Text, e.Layer, guidanceFloor)
+}
+
+func reasonProtectedPath(p policy.ProtectedPath) string {
+	return fmt.Sprintf("the command touches a protected path (%s protected_paths %s). %s", p.Layer, p.Text, guidanceProtected)
+}
+
+func reasonTooManyDirChanges() string {
+	return fmt.Sprintf("the command changes directory too often (more than %d possible working directories) to analyse relative paths for protected paths; split it into smaller commands", maxBases)
 }
 
 func reasonRule(command, reason string) string {
@@ -55,6 +65,8 @@ func reasonFinding(kind shell.FindingKind) string {
 		return "a function definition runs arbitrary commands later and cannot be checked; call allowlisted commands directly. " + guidance
 	case shell.KindPayloadDepth:
 		return "shell payloads (`bash -c`) are nested too deeply to check; flatten the command. " + guidance
+	case shell.KindPayloadParse:
+		return "a shell payload (`bash -c`) could not be parsed, so it cannot be checked; fix its shell syntax. " + guidance
 	case shell.KindExtGlob:
 		return "an extended glob such as `*(...)` or `@(...)` can hide a command substitution and cannot be checked; quote the pattern or use a plain glob. " + guidance
 	case shell.KindArithmetic:

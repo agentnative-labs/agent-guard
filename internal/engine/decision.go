@@ -25,8 +25,9 @@ func (v Verdict) String() string {
 type Subject string
 
 const (
-	SubjectCommand Subject = "command"
-	SubjectParse   Subject = "parse error"
+	SubjectCommand       Subject = "command"
+	SubjectParse         Subject = "parse error"
+	SubjectProtectedPath Subject = "protected path"
 )
 
 // Explanation is the decision for one simple command, unanalysable construct or the whole input.
@@ -34,7 +35,7 @@ type Explanation struct {
 	Subject Subject
 	Source  string
 	Verdict Verdict
-	// Layer and Matched identify the allow entry or rule that allowed it; Reason explains a deny.
+	// Layer and Matched identify the allow entry or rule that allowed it, or the protected path that denied it; Reason explains a deny.
 	Layer   policy.Layer
 	Matched string
 	Reason  string
