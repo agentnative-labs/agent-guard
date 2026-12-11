@@ -1,0 +1,25 @@
+## agent-guard repository policy, shared with everyone who clones this repository.
+## It is ignored until a user approves it with `agent-guard trust`; every change needs approval again.
+## Run `agent-guard check --agent NAME -- COMMAND` to see why a command is allowed or denied.
+## Lines starting with "## " explain; remove the leading "# " from an example line to enable it.
+
+version: 1
+
+## Extend roles that already exist (built-in or global policy): allow entries are token prefixes, deny entries win over allow.
+# roles:
+#   readonly:
+#     allow:
+#       - make test
+#     deny:
+#       - cat .env
+
+## Define roles for this project; extends copies another role's allow and deny entries and rules.
+# define_roles:
+#   ci-readonly:
+#     extends: readonly
+#     allow:
+#       - make lint
+
+## Map agent names (the harness's agent_type) to roles for this project.
+# agents:
+#   auditor: ci-readonly

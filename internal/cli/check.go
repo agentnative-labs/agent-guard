@@ -2,6 +2,7 @@ package cli
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -34,24 +35,39 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		dir = wd
 	}
 
-	loaded, err := policy.Load()
+	resolved, err := policy.Resolve(dir)
 	if err != nil {
 		printf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
-	noticeStarterCreated(stderr, loaded)
+	noticeStarterCreated(stderr, resolved.Path, resolved.Created)
 
-	d := engine.Decide(loaded.Policy, *agent, dir, command)
-	printDecision(stdout, d)
+	d := engine.Decide(resolved.Policy, *agent, dir, command)
+	printDecision(stdout, d, resolved)
 	if d.Verdict == engine.VerdictAllowed {
 		return ExitOK
 	}
 	return ExitFailed
 }
 
-func printDecision(w io.Writer, d engine.Decision) {
+func printDecision(w io.Writer, d engine.Decision, r policy.Resolved) {
 	printf(w, "%s (agent %s, role %s)\n", d.Verdict, d.AgentName(), d.Role)
+	printf(w, "project: %s\n", r.Project.Key)
+	printf(w, "repo file: %s\n", describeRepoFile(r.Repo))
 	for _, x := range d.Explanations {
 		printf(w, "%s\n", x.Line(d.Role))
+	}
+}
+
+func describeRepoFile(r policy.RepoFile) string {
+	switch r.Status {
+	case policy.RepoTrusted:
+		return fmt.Sprintf("%s, %s", r.Status, r.Path)
+	case policy.RepoUntrusted:
+		return fmt.Sprintf("%s, %s is ignored; run agent-guard trust to apply it", r.Status, r.Path)
+	case policy.RepoUnusable:
+		return fmt.Sprintf("%s, %s %s, so it is ignored", r.Status, r.Path, r.Reason)
+	default:
+		return r.Status.String()
 	}
 }

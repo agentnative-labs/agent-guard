@@ -8,12 +8,12 @@ const Wildcard = "*"
 
 // File is the on-disk schema of one policy layer.
 type File struct {
-	Version     int                `yaml:"version"`
-	DefaultRole string             `yaml:"default_role"`
-	DenyAlways  []string           `yaml:"deny_always"`
-	Roles       map[string]Role    `yaml:"roles"`
-	Agents      map[string]string  `yaml:"agents"`
-	Projects    map[string]Project `yaml:"projects"`
+	Version     int                     `yaml:"version"`
+	DefaultRole string                  `yaml:"default_role"`
+	DenyAlways  []string                `yaml:"deny_always"`
+	Roles       map[string]Role         `yaml:"roles"`
+	Agents      map[string]string       `yaml:"agents"`
+	Projects    map[string]ProjectLayer `yaml:"projects"`
 }
 
 type Role struct {
@@ -22,7 +22,27 @@ type Role struct {
 	Rules map[string]string `yaml:"rules"`
 }
 
-// Project is declared so real policy files parse; it is not applied yet.
-type Project struct {
-	Roles map[string]Role `yaml:"roles"`
+// ProjectLayer is the schema shared by a repository file and a `projects:` entry of the global policy.
+type ProjectLayer struct {
+	Roles       map[string]ProjectRole `yaml:"roles"`
+	DefineRoles map[string]DefinedRole `yaml:"define_roles"`
+	Agents      map[string]string      `yaml:"agents"`
+}
+
+// ProjectRole extends an existing role; project layers cannot set rules.
+type ProjectRole struct {
+	Allow []string `yaml:"allow"`
+	Deny  []string `yaml:"deny"`
+}
+
+type DefinedRole struct {
+	Extends string   `yaml:"extends"`
+	Allow   []string `yaml:"allow"`
+	Deny    []string `yaml:"deny"`
+}
+
+// ProjectFile is the on-disk schema of a repository policy file.
+type ProjectFile struct {
+	Version      int `yaml:"version"`
+	ProjectLayer `yaml:",inline"`
 }

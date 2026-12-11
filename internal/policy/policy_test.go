@@ -76,14 +76,14 @@ func TestStrictDecoding(t *testing.T) {
 	}
 }
 
-func TestProjectsParseButAreNotApplied(t *testing.T) {
+func TestProjectsAreNotAppliedByTheGlobalMerge(t *testing.T) {
 	p, err := merge(t, "version: 1\nprojects:\n  github.com/x/y:\n    roles:\n      readonly:\n        allow: [\"./dev\"]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range p.Roles["readonly"].Allow {
 		if e.Text == "./dev" {
-			t.Error("project entries must not be applied in this slice")
+			t.Error("a projects entry applies only when its project is resolved")
 		}
 	}
 }

@@ -119,8 +119,13 @@ func TestStarterNotice(t *testing.T) {
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"bogus"}} {
 		code, _, errOut := run(args...)
-		if code != cli.ExitError || !strings.Contains(errOut, "check") || !strings.Contains(errOut, "test") || !strings.Contains(errOut, "hook") {
-			t.Errorf("%v: exit %d stderr %q", args, code, errOut)
+		if code != cli.ExitError {
+			t.Errorf("%v: exit %d", args, code)
+		}
+		for _, name := range []string{"check", "test", "hook", "init [DIR]", "trust [DIR]", "untrust [DIR]"} {
+			if !strings.Contains(errOut, name) {
+				t.Errorf("%v: usage %q lacks %q", args, errOut, name)
+			}
 		}
 	}
 }

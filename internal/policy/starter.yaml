@@ -28,7 +28,8 @@ default_role: unrestricted
 #   goldfish: readonly
 #   implementer: writer
 
-## Per-project additions. Project entries are parsed but not applied yet.
+## Per-project additions, keyed by the origin remote (host/owner/repo) or the absolute project path. They apply on top of a trusted repository file.
+## A path key must be the real path of the repository root, with no symbolic links in it.
 # projects:
 #   github.com/example/my-repo:
 #     roles:

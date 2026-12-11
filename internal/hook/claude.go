@@ -63,7 +63,7 @@ func runClaude(stdin io.Reader, _, stderr io.Writer) int {
 		return ExitAllow
 	}
 
-	d, err := decide(request{agent: agentType, cwd: cwd, command: command})
+	d, resolved, err := decide(request{agent: agentType, cwd: cwd, command: command})
 	if err != nil {
 		failClosed(stderr, err.Error())
 		return ExitBlock
@@ -71,6 +71,6 @@ func runClaude(stdin io.Reader, _, stderr io.Writer) int {
 	if d.Verdict == engine.VerdictAllowed {
 		return ExitAllow
 	}
-	printf(stderr, "%s", blockReason(d))
+	printf(stderr, "%s", blockReason(d, resolved.Repo))
 	return ExitBlock
 }

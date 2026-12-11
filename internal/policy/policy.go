@@ -3,6 +3,9 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/semiherdogan/agent-guard/internal/rules"
@@ -82,10 +85,11 @@ func (p *Policy) RoleFor(agent string) string {
 	return p.DefaultRole
 }
 
-// Source is one policy file tagged with its layer.
+// Source is one policy layer: File for the built-in and global layers, Project for the project layers.
 type Source struct {
-	Layer Layer
-	File  File
+	Layer   Layer
+	File    File
+	Project ProjectLayer
 }
 
 // Merge validates each source and merges them; sources must be ordered from lowest to highest layer.
@@ -94,14 +98,25 @@ func Merge(sources ...Source) (*Policy, error) {
 		Roles:  map[string]*ResolvedRole{},
 		Agents: map[string]string{},
 	}
-	for _, s := range sources {
+	parents := map[string]string{}
+	for i, s := range sources {
+		if s.Layer.isProject() {
+			if err := p.applyProject(s.Project, s.Layer, parents); err != nil {
+				return nil, fmt.Errorf("%s: %w", s.Layer, err)
+			}
+			continue
+		}
 		if err := validateFile(s.File); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Layer, err)
 		}
 		if err := p.apply(s); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Layer, err)
 		}
+		if err := validateProjectEntries(sources[:i+1]); err != nil {
+			return nil, fmt.Errorf("%s: %w", s.Layer, err)
+		}
 	}
+	p.inherit(parents)
 	if _, ok := p.Roles[p.DefaultRole]; !ok {
 		return nil, fmt.Errorf("default_role %q is not a defined role", p.DefaultRole)
 	}
@@ -140,6 +155,112 @@ func (p *Policy) apply(s Source) error {
 	return nil
 }
 
+// applyProject adds a project layer. Every role it names must be visible: defined by a lower layer or by its own define_roles.
+func (p *Policy) applyProject(l ProjectLayer, layer Layer, parents map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(l.DefineRoles)) {
+		def := l.DefineRoles[name]
+		if _, ok := p.Roles[name]; ok {
+			return fmt.Errorf("define_roles: %q is already a defined role", name)
+		}
+		_, ownRole := l.DefineRoles[def.Extends]
+		if _, visible := p.Roles[def.Extends]; def.Extends != "" && !visible && !ownRole {
+			return fmt.Errorf("define_roles: %q extends undefined role %q", name, def.Extends)
+		}
+		if err := checkExtendsCycle(l.DefineRoles, name); err != nil {
+			return err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(l.DefineRoles)) {
+		def := l.DefineRoles[name]
+		role := &ResolvedRole{Name: name, Rules: map[string]RuleRef{}}
+		if err := extendRole(role, Role{Allow: def.Allow, Deny: def.Deny}, layer); err != nil {
+			return fmt.Errorf("define_roles: %q: %w", name, err)
+		}
+		p.Roles[name] = role
+		if def.Extends != "" {
+			parents[name] = def.Extends
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
+		resolved := p.Roles[name]
+		if resolved == nil {
+			return fmt.Errorf("roles: %q is not a defined role", name)
+		}
+		if err := extendRole(resolved, Role{Allow: l.Roles[name].Allow, Deny: l.Roles[name].Deny}, layer); err != nil {
+			return fmt.Errorf("role %q: %w", name, err)
+		}
+	}
+	for agent, role := range l.Agents {
+		if _, ok := p.Roles[role]; !ok {
+			return fmt.Errorf("agent %q maps to undefined role %q", agent, role)
+		}
+		p.Agents[agent] = role
+	}
+	return nil
+}
+
+// checkExtendsCycle follows extends within one layer; lower layers cannot extend roles defined later, so cycles stay inside a layer.
+func checkExtendsCycle(defs map[string]DefinedRole, start string) error {
+	cur := start
+	for range len(defs) {
+		next := defs[cur].Extends
+		if _, ok := defs[next]; !ok {
+			return nil
+		}
+		cur = next
+	}
+	return fmt.Errorf("define_roles: %q is part of an extends cycle", start)
+}
+
+// inherit runs after all layers so a child gets its parent's final entries and rules, each keeping its own layer.
+func (p *Policy) inherit(parents map[string]string) {
+	done := map[string]bool{}
+	var resolve func(name string)
+	resolve = func(name string) {
+		parentName, ok := parents[name]
+		if done[name] || !ok {
+			return
+		}
+		done[name] = true
+		resolve(parentName)
+		parent, child := p.Roles[parentName], p.Roles[name]
+		child.Allow = append(slices.Clone(parent.Allow), child.Allow...)
+		child.Deny = append(slices.Clone(parent.Deny), child.Deny...)
+		rules := maps.Clone(parent.Rules)
+		maps.Copy(rules, child.Rules)
+		child.Rules = rules
+	}
+	for _, name := range slices.Sorted(maps.Keys(parents)) {
+		resolve(name)
+	}
+}
+
+// validateProjectEntries checks every `projects:` entry of the last source against the layers up to it, so no repository file can make the global policy invalid.
+func validateProjectEntries(base []Source) error {
+	projects := base[len(base)-1].File.Projects
+	if len(projects) == 0 {
+		return nil
+	}
+	stripped := slices.Clone(base)
+	for i := range stripped {
+		stripped[i].File.Projects = nil
+	}
+	for _, key := range slices.Sorted(maps.Keys(projects)) {
+		if _, err := Merge(append(stripped, Source{Layer: LayerProjectEntry, Project: projects[key]})...); err != nil {
+			return fmt.Errorf("projects entry %q: %w", key, err)
+		}
+	}
+	return nil
+}
+
+// NormalizeProjectKey lowercases remote keys so they match the normalized origin URL; path keys keep their case and are cleaned lexically, symlinks are not resolved.
+func NormalizeProjectKey(key string) string {
+	if filepath.IsAbs(key) {
+		return filepath.Clean(key)
+	}
+	return strings.ToLower(key)
+}
+
 func extendRole(dst *ResolvedRole, src Role, layer Layer) error {
 	for _, text := range src.Allow {
 		e, err := newEntry(text, layer)
@@ -175,12 +296,13 @@ func validateFile(f File) error {
 			return fmt.Errorf("role %q: %w", name, err)
 		}
 	}
-	for name, project := range f.Projects {
-		for roleName, role := range project.Roles {
-			if err := validateRole(role); err != nil {
-				return fmt.Errorf("project %q role %q: %w", name, roleName, err)
-			}
+	seen := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(f.Projects)) {
+		normalized := NormalizeProjectKey(key)
+		if other, ok := seen[normalized]; ok {
+			return fmt.Errorf("projects: %q and %q name the same project", other, key)
 		}
+		seen[normalized] = key
 	}
 	return nil
 }

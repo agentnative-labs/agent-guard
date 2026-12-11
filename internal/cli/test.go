@@ -64,11 +64,22 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		printf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
-	noticeStarterCreated(stderr, loaded)
-	p := loaded.Policy
+	noticeStarterCreated(stderr, loaded.Path, loaded.Created)
 
+	// Cases without cwd get no project, so results do not depend on where test runs.
+	byCwd := map[string]*policy.Policy{"": loaded.Policy}
 	failed := 0
 	for _, c := range cases {
+		p, ok := byCwd[c.Cwd]
+		if !ok {
+			resolved, err := loaded.Resolve(c.Cwd)
+			if err != nil {
+				printf(stderr, "policy error: cwd %s: %v\n", c.Cwd, err)
+				return ExitError
+			}
+			p = resolved.Policy
+			byCwd[c.Cwd] = p
+		}
 		d := engine.Decide(p, c.Agent, c.Cwd, c.Command)
 		if verdictName(d.Verdict) == c.Expect {
 			continue

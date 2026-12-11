@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"go.yaml.in/yaml/v3"
@@ -33,27 +34,54 @@ var builtinYAML []byte
 //go:embed starter.yaml
 var starterYAML []byte
 
+//go:embed project_starter.yaml
+var projectStarterYAML []byte
+
 var errMultipleDocuments = errors.New("a policy file must contain a single YAML document")
 
 // Parse decodes one policy file strictly: unknown fields and more than one document are an error.
 func Parse(data []byte) (File, error) {
 	var f File
+	if err := decodeStrict(data, &f); err != nil {
+		return File{}, err
+	}
+	return f, nil
+}
+
+// ParseProjectFile decodes a repository policy file strictly and checks its version.
+func ParseProjectFile(data []byte) (ProjectFile, error) {
+	var f ProjectFile
+	if err := decodeStrict(data, &f); err != nil {
+		return ProjectFile{}, err
+	}
+	if f.Version != SupportedVersion {
+		return ProjectFile{}, fmt.Errorf("unsupported version %d, expected %d", f.Version, SupportedVersion)
+	}
+	return f, nil
+}
+
+// ProjectStarter is the content `agent-guard init` writes.
+func ProjectStarter() []byte {
+	return slices.Clone(projectStarterYAML)
+}
+
+func decodeStrict(data []byte, out any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil {
+	if err := dec.Decode(out); err != nil {
 		if errors.Is(err, io.EOF) {
-			return f, nil
+			return nil
 		}
-		return File{}, err
+		return err
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return File{}, err
+			return err
 		}
-		return File{}, errMultipleDocuments
+		return errMultipleDocuments
 	}
-	return f, nil
+	return nil
 }
 
 func Builtin() (File, error) {
@@ -76,11 +104,13 @@ func GlobalPath() (string, error) {
 	return filepath.Join(home, defaultConfigDir, configDirName, policyFileName), nil
 }
 
-// Loaded is a merged policy plus where the global file lives and whether this load created it.
+// Loaded is the built-in and global policy merged, plus where the global file lives and whether this load created it. It keeps the parsed files so projects can be resolved on top.
 type Loaded struct {
 	Policy  *Policy
 	Path    string
 	Created bool
+
+	base []Source
 }
 
 // Load merges the built-in policy with the global file. A missing global file is created from the starter and is not an error; an unreadable or invalid one is.
@@ -119,6 +149,7 @@ func LoadFrom(globalPath string) (Loaded, error) {
 		return res, fmt.Errorf("%s: %w", globalPath, err)
 	}
 	res.Policy = p
+	res.base = sources
 	return res, nil
 }
 
