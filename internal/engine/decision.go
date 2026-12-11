@@ -3,6 +3,8 @@ package engine
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/semiherdogan/agent-guard/internal/policy"
 )
@@ -41,6 +43,8 @@ type Explanation struct {
 	Reason  string
 	// Advice is what the model should do instead; it is shared by many denials, so the hook prints each distinct advice once.
 	Advice string
+	// InnerAdvice is the advice of the command a rule such as xargs delegated to; the cause stays inside Reason.
+	InnerAdvice []string
 }
 
 type Decision struct {
@@ -76,10 +80,18 @@ func (x Explanation) Line(role string) string {
 
 const adviceSeparator = ". "
 
+// AdviceLines are the non-empty advice sentences of the explanation, inner command first.
+func (x Explanation) AdviceLines() []string {
+	var lines []string
+	for _, a := range append(slices.Clone(x.InnerAdvice), x.Advice) {
+		if a != "" {
+			lines = append(lines, a)
+		}
+	}
+	return lines
+}
+
 // Message is the cause followed by the advice, if any.
 func (x Explanation) Message() string {
-	if x.Advice == "" {
-		return x.Reason
-	}
-	return x.Reason + adviceSeparator + x.Advice
+	return strings.Join(append([]string{x.Reason}, x.AdviceLines()...), adviceSeparator)
 }

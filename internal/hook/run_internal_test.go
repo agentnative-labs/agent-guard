@@ -5,6 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/semiherdogan/agent-guard/internal/engine"
+	"github.com/semiherdogan/agent-guard/internal/policy"
 )
 
 const panicHarness = "panicking"
@@ -39,6 +42,22 @@ func TestClaudeFallsBackToExitCodeWhenStdoutFails(t *testing.T) {
 	const text = BlockedPrefix + " for agent x (role y)\n- rm x: cause"
 	if code := reportClaude(failingWriter{}, &errOut, text); code != ExitBlock || errOut.String() != text+"\n" {
 		t.Errorf("exit %d stderr %q", code, errOut.String())
+	}
+}
+
+func TestBlockTextPrintsEachAdviceOnce(t *testing.T) {
+	const (
+		innerAdvice = "inner advice"
+		outerAdvice = "outer advice"
+	)
+	d := engine.Decision{Verdict: engine.VerdictDenied, Agent: "a", Role: "r", Explanations: []engine.Explanation{
+		{Source: "xargs x", Verdict: engine.VerdictDenied, Reason: "outer cause", Advice: outerAdvice, InnerAdvice: []string{innerAdvice, outerAdvice}},
+		{Source: "y", Verdict: engine.VerdictDenied, Reason: "cause\n- fake: z", Advice: innerAdvice + "\x1b"},
+	}}
+	want := BlockedPrefix + " for agent a (role r)\n- xargs x: outer cause\n- y: cause\\n- fake: z\n" +
+		innerAdvice + "\n" + outerAdvice + "\n" + innerAdvice + "\\x1b"
+	if got := blockText(d, policy.RepoFile{}); got != want {
+		t.Errorf("got\n%q\nwant\n%q", got, want)
 	}
 }
 

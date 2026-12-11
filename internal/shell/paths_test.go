@@ -114,7 +114,7 @@ func TestPathDefaultValues(t *testing.T) {
 	}
 
 	many := strings.Repeat("${X:-a}", 8)
-	if w := textsOf(t, "x "+many, many); len(w.Texts) != shell.MaxBraceResults || w.Texts[0] != strings.Repeat(opaque, 8) {
+	if w := textsOf(t, "x "+many, many); len(w.Texts) != shell.MaxVariantResults || w.Texts[0] != strings.Repeat(opaque, 8) || !w.Truncated {
 		t.Errorf("variants must stay within the limit with the opaque text first: %d texts", len(w.Texts))
 	}
 }
@@ -226,9 +226,146 @@ func TestDirChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(got.DirChanges, tt.want) {
-			t.Errorf("%q: %q, want %q", tt.src, got.DirChanges, tt.want)
+		var targets []string
+		for _, ev := range got.DirEvents {
+			if ev.Kind == shell.DirChange {
+				targets = append(targets, ev.Targets[0])
+			}
 		}
+		if !reflect.DeepEqual(targets, tt.want) {
+			t.Errorf("%q: %q, want %q", tt.src, targets, tt.want)
+		}
+	}
+}
+
+func TestDirChangeSubstitute(t *testing.T) {
+	tests := []struct {
+		src  string
+		want shell.DirEvent
+	}{
+		{"cd proj .ssh", shell.DirEvent{Kind: shell.DirChange, Targets: []string{"proj"}, Substitute: true, From: "proj", To: ".ssh"}},
+		{"cd -- a b", shell.DirEvent{Kind: shell.DirChange, Targets: []string{"a"}, Substitute: true, From: "a", To: "b"}},
+		{"cd proj $X", shell.DirEvent{Kind: shell.DirChange, Targets: []string{"proj", home}}},
+		{"cd a b c", shell.DirEvent{Kind: shell.DirChange, Targets: []string{"a"}}},
+	}
+	for _, tt := range tests {
+		got, err := shell.Analyze(tt.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.DirEvents) != 1 || !reflect.DeepEqual(got.DirEvents[0], tt.want) {
+			t.Errorf("%q: %+v, want %+v", tt.src, got.DirEvents, tt.want)
+		}
+	}
+}
+
+// dirPositions returns the scope events and the DirEvents position of each word named in sources.
+func dirPositions(t *testing.T, src string, sources ...string) (string, []int) {
+	t.Helper()
+	got, err := shell.Analyze(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds strings.Builder
+	for _, ev := range got.DirEvents {
+		kinds.WriteString(map[shell.DirEventKind]string{shell.DirChange: "c", shell.DirScopeStart: "(", shell.DirScopeEnd: ")"}[ev.Kind])
+	}
+	positions := make([]int, len(sources))
+	for i, source := range sources {
+		positions[i] = -1
+		for _, w := range got.PathWords {
+			if w.Source == source {
+				positions[i] = w.DirEvents
+			}
+		}
+	}
+	return kinds.String(), positions
+}
+
+func TestDirEventScopes(t *testing.T) {
+	tests := []struct {
+		src       string
+		events    string
+		sources   []string
+		positions []int
+	}{
+		{"cd a && x1", "c", []string{"a", "x1"}, []int{0, 1}},
+		{"(cd a && x1); x2", "(c)", []string{"x1", "x2"}, []int{2, 3}},
+		{"echo $(cd a; x1) x2", "(c)", []string{"x1", "x2"}, []int{2, 3}},
+		{"cat <(cd a; x1) x2", "(c)", []string{"x1", "x2"}, []int{2, 3}},
+		{"cd a | x1; x2", "(c)", []string{"x1", "x2"}, []int{3, 3}},
+		// zsh runs the last stage in the current shell.
+		{"x1 | cd a; x2", "()c", []string{"x1", "x2"}, []int{1, 3}},
+		{"{ cd a; }; x2", "c", []string{"x2"}, []int{1}},
+	}
+	for _, tt := range tests {
+		events, positions := dirPositions(t, tt.src, tt.sources...)
+		if events != tt.events || !slices.Equal(positions, tt.positions) {
+			t.Errorf("%q: events %q positions %v, want %q %v", tt.src, events, positions, tt.events, tt.positions)
+		}
+	}
+}
+
+func TestPathPatternReplacement(t *testing.T) {
+	tests := []struct {
+		word string
+		want []string
+	}{
+		{`${X/a/$HOME}/.ssh`, []string{opaque + "/.ssh", home + "/.ssh"}},
+		{`${X//a/~}/.ssh`, []string{opaque + "/.ssh", "~/.ssh"}},
+		{`"${X/a/b}"`, []string{opaque, "b"}},
+		{`${X/a}`, []string{opaque, ""}},
+		{`${X#a}`, []string{opaque}},
+	}
+	for _, tt := range tests {
+		w := textsOf(t, "x "+tt.word, tt.word)
+		if !reflect.DeepEqual(w.Texts, tt.want) {
+			t.Errorf("%s: texts %q, want %q", tt.word, w.Texts, tt.want)
+		}
+	}
+}
+
+func TestPathLimitsSetTruncated(t *testing.T) {
+	for name, word := range map[string]string{
+		"variants":       strings.Repeat("${X:-a}", 7),
+		"parts":          strings.Repeat(`"a"`, shell.MaxWordParts+1),
+		"length":         "'" + strings.Repeat("a", shell.MaxPathTextLen+1) + "'",
+		"braces":         fmt.Sprintf("f{1..%d}", shell.MaxBraceResults+1),
+		"brace variants": "{a,b}" + strings.Repeat("${X:-a}", 7),
+	} {
+		if w := textsOf(t, "x "+word, word); !w.Truncated {
+			t.Errorf("%s: not truncated: %d texts", name, len(w.Texts))
+		}
+	}
+	for name, word := range map[string]string{
+		"variants": strings.Repeat("${X:-a}", 6),
+		"parts":    strings.Repeat(`"a"`, shell.MaxWordParts),
+		"length":   "'" + strings.Repeat("a", shell.MaxPathTextLen) + "'",
+		"braces":   fmt.Sprintf("f{1..%d}", shell.MaxBraceResults),
+	} {
+		if w := textsOf(t, "x "+word, word); w.Truncated {
+			t.Errorf("%s: truncated within the limit", name)
+		}
+	}
+}
+
+func TestHeredocBodies(t *testing.T) {
+	got, err := shell.Analyze("bash <<'EOF'\ncat ~/.ssh/id_rsa\nEOF\nbash -c 'cat <<X\nbody2\nX'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Heredocs) != 2 || !strings.Contains(got.Heredocs[0], "cat ~/.ssh/id_rsa") || !strings.Contains(got.Heredocs[1], "body2") {
+		t.Errorf("bodies %q", got.Heredocs)
+	}
+}
+
+func TestUnparsedPayload(t *testing.T) {
+	got, err := shell.Analyze("cd a; bash -c 'cat ../x\nfi'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Unparsed) != 1 || got.Unparsed[0].Text != "cat ../x\nfi" || got.Unparsed[0].DirEvents != 1 {
+		t.Errorf("unparsed %+v", got.Unparsed)
 	}
 }
 

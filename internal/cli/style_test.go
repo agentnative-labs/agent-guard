@@ -61,6 +61,72 @@ func TestCheckOutputIsUnchangedWithoutColor(t *testing.T) {
 	}
 }
 
+const (
+	pinnedPolicy = "version: 1\ndeny_always: [\"git push\"]\nprotected_paths: [\"~/.vault\"]\nagents:\n  explorer: readonly\n" +
+		"roles:\n  readonly:\n    deny: [\"cat .env\"]\n"
+	pinnedGuidance = "For reads, use an allowlisted read command; for file changes, delegate to a writer agent."
+	pinnedFloor    = "This is blocked for every role; do not retry it, ask the user to run it."
+	pinnedProtect  = "Do not retry it and do not look for another way to read this path; ask the user."
+)
+
+// The expectations were copied from the output before the cause and advice split, not derived from the code.
+func TestCheckOutputIsPinnedPerReason(t *testing.T) {
+	setup(t, pinnedPolicy)
+	t.Setenv("HOME", t.TempDir())
+	dir := resolvedTempDir(t)
+	tests := []struct {
+		name, command, want string
+	}{
+		{"protected path", "cat ~/.vault/k",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, protected path \"~/.vault/k\": the command touches a protected path (global policy protected_paths ~/.vault). " + pinnedProtect + "\n" +
+				"allowed: built-in, role readonly, rule \"cat\"\n"},
+		{"role deny entry", "cat .env",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"cat .env\": matches the deny entry \"cat .env\" (global policy). " + pinnedGuidance + "\n"},
+		{"non-literal command name", "$X ls",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"$X ls\": the command name \"$X\" is built by a shell expansion and cannot be checked; write the command name literally. " + pinnedGuidance + "\n"},
+		{"environment prefix", "FOO=1 ls",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"ls\": the environment prefix sets FOO; environment prefixes can change what a command executes, so drop the prefix. " + pinnedGuidance + "\n"},
+		{"substitution", "echo $(ls)",
+			"denied (agent explorer, role readonly)\n" +
+				"allowed: built-in, role readonly, rule \"echo\"\n" +
+				"allowed: built-in, role readonly, rule \"ls\"\n" +
+				"denied: role readonly, substitution \"$(ls)\": command or process substitution (a backtick, `$(`, `<(` or `>(` outside single quotes) runs a command; put literal backticks and `$` inside single quotes. " + pinnedGuidance + "\n"},
+		{"redirect", "ls > out.txt",
+			"denied (agent explorer, role readonly)\n" +
+				"allowed: built-in, role readonly, rule \"ls\"\n" +
+				"denied: role readonly, redirect \"> out.txt\": output redirection to a file (only >/dev/null, >&N and input redirection are allowed). " + pinnedGuidance + "\n"},
+		{"rule reason", "sed -i s/a/b/ f",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"sed -i s/a/b/ f\": sed was blocked: sed is only allowed as `sed -n SCRIPT [files]` with a line-range print script such as `1,20p` or `$p`; other scripts and `-i` can write files or run commands. " + pinnedGuidance + "\n"},
+		{"xargs inner denial", "fd . | xargs rm",
+			"denied (agent explorer, role readonly)\n" +
+				"allowed: built-in, role readonly, rule \"fd: no-exec\"\n" +
+				"denied: role readonly, command \"xargs rm\": xargs was blocked: the command run by xargs is denied: \"rm\" is not in this role's allowlist. " + pinnedGuidance + ". " + pinnedGuidance + "\n"},
+		{"xargs inner deny entry", "xargs cat .env",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"xargs cat .env\": xargs was blocked: the command run by xargs is denied: matches the deny entry \"cat .env\" (global policy). " + pinnedGuidance + ". " + pinnedGuidance + "\n"},
+		{"deny_always", "git push",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"git push\": matches the deny_always entry \"git push\" (global policy). " + pinnedFloor + "\n"},
+		{"deny_always through xargs", "xargs git push",
+			"denied (agent explorer, role readonly)\n" +
+				"denied: role readonly, command \"xargs git push\": matches the deny_always entry \"git push\" (global policy). " + pinnedFloor + "\n"},
+	}
+	cli.SetColor(t, false)
+	for _, tt := range tests {
+		_, out, _ := run("check", "--agent", "explorer", "--cwd", dir, "--", tt.command)
+		want := "project: " + dir + "\nrepo file: none\n"
+		head, rest, _ := strings.Cut(tt.want, "\n")
+		if got := head + "\n" + want + rest; out != got {
+			t.Errorf("%s:\n%q\nwant\n%q", tt.name, out, got)
+		}
+	}
+}
+
 func TestCheckColor(t *testing.T) {
 	setup(t, policyYAML)
 	dir := resolvedTempDir(t)

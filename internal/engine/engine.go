@@ -28,9 +28,9 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 
 	analysis, err := shell.Analyze(command)
 	if err != nil {
-		// Without a parse, only the text test can run; it keeps a parse error from hiding a protected path.
+		// Without a parse, only the text test and the path test on raw pieces can run; they keep a parse error from hiding a protected path.
 		if !role.IgnoreProtectedPaths {
-			for _, x := range newProtectedMatcher(p, cwd, nil).textDenials(command) {
+			for _, x := range unparsedDenials(p, cwd, command) {
 				d.add(x)
 			}
 		}
@@ -43,11 +43,7 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 	}
 
 	if !role.IgnoreProtectedPaths {
-		m := newProtectedMatcher(p, cwd, analysis.DirChanges)
-		if m.tooManyBases {
-			d.deny(Explanation{Subject: SubjectProtectedPath, Source: command, Reason: reasonTooManyDirChanges()})
-		}
-		for _, x := range m.denials(analysis.PathWords) {
+		for _, x := range protectedDenials(p, cwd, command, analysis) {
 			d.add(x)
 		}
 	}
@@ -125,22 +121,31 @@ func (ev *evaluator) command(cmd shell.Command) Explanation {
 		if !registered {
 			return denied(reasonUnknownRule(ref.Name), "")
 		}
-		ctx := rules.Context{DecideInner: ev.decideInner}
+		// The rule gets only the inner cause; the inner advice stays here so the hook can print it once.
+		var innerAdvice []string
+		ctx := rules.Context{DecideInner: func(argv []shell.Word) (bool, string) {
+			allowed, cause, advice := ev.decideInner(argv)
+			innerAdvice = advice
+			return allowed, cause
+		}}
 		if allowed, reason := fn(cmd.Words[1:], ctx); !allowed {
-			return denied(reasonRule(name, reason))
+			x := denied(reasonRule(name, reason))
+			x.InnerAdvice = innerAdvice
+			return x
 		}
 		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictAllowed, Layer: ref.Layer, Matched: name + ": " + ref.Name}
 	}
 	return denied(reasonNotAllowed(name))
 }
 
-func (ev *evaluator) decideInner(argv []shell.Word) (bool, string) {
+// decideInner returns the cause and the advice of the inner command's denial, outermost advice last.
+func (ev *evaluator) decideInner(argv []shell.Word) (bool, string, []string) {
 	texts := make([]string, len(argv))
 	for i, w := range argv {
 		texts[i] = w.Text
 	}
 	x := ev.command(shell.Command{Words: argv, Source: strings.Join(texts, " ")})
-	return x.Verdict == VerdictAllowed, x.Message()
+	return x.Verdict == VerdictAllowed, x.Reason, x.AdviceLines()
 }
 
 // candidate is an allow or deny entry that matched a command.

@@ -196,6 +196,9 @@ func TestDoctorSampleDecision(t *testing.T) {
 		{"deny with an unknown reason", harness.HookResult{Stdout: claudeDecision(t, "deny", "something else")}, harness.StatusFail},
 		{"allow decision", harness.HookResult{Stdout: claudeDecision(t, "allow", blocked)}, harness.StatusFail},
 		{"stdout not a decision", harness.HookResult{Stdout: "hello\n"}, harness.StatusFail},
+		{"deny followed by extra text", harness.HookResult{Stdout: claudeDecision(t, "deny", blocked) + "extra\n"}, harness.StatusFail},
+		{"deny with an empty reason", harness.HookResult{Stdout: claudeDecision(t, "deny", "")}, harness.StatusFail},
+		{"stdout is JSON null", harness.HookResult{Stdout: "null\n"}, harness.StatusFail},
 		{"exit 2 with a blocked stderr", harness.HookResult{ExitCode: hook.ExitBlock, Stderr: blocked + "\n"}, harness.StatusFail},
 		{"exit 2 with a guard failure", harness.HookResult{ExitCode: hook.ExitBlock, Stderr: failure + "\n"}, harness.StatusFail},
 		{"other exit", harness.HookResult{ExitCode: 1, Stdout: claudeDecision(t, "deny", blocked)}, harness.StatusFail},
@@ -207,6 +210,25 @@ func TestDoctorSampleDecision(t *testing.T) {
 			h := installed(t)
 			h.env.RunHook = func(string, []byte, string) harness.HookResult { return tt.res }
 			wantStatus(t, diagnose(t, h), checkSample, tt.status)
+		})
+	}
+}
+
+func TestDoctorSampleDenyWithoutReasonHasDetail(t *testing.T) {
+	const want = "the hook returned a deny decision without a reason"
+	const prefix = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"`
+	for name, stdout := range map[string]string{
+		"missing": prefix + "}}\n",
+		"null":    prefix + `,"permissionDecisionReason":null}}` + "\n",
+		"empty":   prefix + `,"permissionDecisionReason":""}}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := installed(t)
+			h.env.RunHook = func(string, []byte, string) harness.HookResult { return harness.HookResult{Stdout: stdout} }
+			c := diagnose(t, h)[checkSample]
+			if c.Status != harness.StatusFail || c.Detail != want {
+				t.Errorf("got %s %q, want fail %q", c.Status, c.Detail, want)
+			}
 		})
 	}
 }

@@ -247,6 +247,22 @@ func TestDenyReasonsAreActionable(t *testing.T) {
 	}
 }
 
+func TestXargsDenialKeepsCauseAndAdviceApart(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	d := decide(p, agentReadonly, "xargs rm")
+	if len(d.Explanations) != 1 {
+		t.Fatalf("%+v", d.Explanations)
+	}
+	x := d.Explanations[0]
+	const wantReason = `xargs was blocked: the command run by xargs is denied: "rm" is not in this role's allowlist`
+	if x.Reason != wantReason || strings.Contains(x.Reason, x.Advice) {
+		t.Errorf("reason %q", x.Reason)
+	}
+	if len(x.InnerAdvice) != 1 || x.InnerAdvice[0] != x.Advice || x.Advice == "" {
+		t.Errorf("inner advice %q, advice %q", x.InnerAdvice, x.Advice)
+	}
+}
+
 func TestExplanationLines(t *testing.T) {
 	p := globalPolicy(t, baseAgents)
 	allowed := decide(p, agentReadonly, "ls -la").Explanations[0].Line("readonly")

@@ -155,6 +155,8 @@ func TestDenialTextIsCompact(t *testing.T) {
 				"- > out: output redirection to a file (only >/dev/null, >&N and input redirection are allowed)\n" + guidance},
 		{"control characters stay on the item line", "rm 'a\nb\tc'",
 			header + "- rm 'a\\nb\\tc': \"rm\" is not in this role's allowlist\n" + guidance},
+		{"xargs inner advice is not repeated", "fd . | xargs rm",
+			header + "- xargs rm: xargs was blocked: the command run by xargs is denied: \"rm\" is not in this role's allowlist\n" + guidance},
 	}
 	const policy = mappedPolicy + "protected_paths: [\"~/.kube\"]\n"
 	for _, tt := range tests {
@@ -170,6 +172,31 @@ func TestDenialTextIsCompact(t *testing.T) {
 		if got := claudeDeny(t, code, out, errOut); got != tt.want {
 			t.Errorf("%s: claude reason\n%s\nwant\n%s", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestDenialTextCauseStaysOnOneLine(t *testing.T) {
+	setup(t, mappedPolicy+"roles:\n  readonly:\n    rules:\n      curl: fetch-only\n")
+	command := "curl -X 'GET\n- fake: ok\x1b[31m' http://a"
+	stdin := piPayload(t, map[string]any{"command": command, "agent": "explorer", "cwd": t.TempDir()})
+	code, out, errOut := runHook(stdin, hook.HarnessGeneric)
+	if code != hook.ExitBlock || out != "" {
+		t.Fatalf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+	lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
+	items := 0
+	for i, line := range lines {
+		switch {
+		case i == 0 && strings.HasPrefix(line, hook.BlockedPrefix):
+		case strings.HasPrefix(line, "- "):
+			items++
+		case line == "For reads, use an allowlisted read command; for file changes, delegate to a writer agent.":
+		default:
+			t.Errorf("line %q is neither header, item nor advice: %q", line, errOut)
+		}
+	}
+	if items != 1 || strings.ContainsRune(errOut, '\x1b') || !strings.Contains(errOut, `GET\n- fake: ok\x1b[31m is not allowed`) {
+		t.Errorf("items %d, text %q", items, errOut)
 	}
 }
 

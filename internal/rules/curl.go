@@ -31,6 +31,8 @@ const (
 	reasonCurlURLChar = "curl URLs must not contain whitespace or control characters in this role"
 	reasonCurlHeader  = "curl --header values starting with @ read headers from a file or stdin and send them; write the header literally"
 	reasonCurlCookie  = "curl --cookie values without = name a cookie file to read; write the cookie literally as name=value"
+	// curl sends header and other option values verbatim, so a line break in one can start a second request.
+	reasonCurlControl = "curl arguments must not contain control characters such as line breaks in this role, because curl sends option values verbatim"
 )
 
 var (
@@ -54,7 +56,6 @@ var (
 		"-m": "--max-time", "--max-time": "--max-time",
 		"-x": "--proxy", "--proxy": "--proxy",
 		"-r": "--range", "--range": "--range",
-		"-z": "--time-cond", "--time-cond": "--time-cond",
 		"-w": curlOptWriteOut, curlOptWriteOut: curlOptWriteOut,
 		"-X": curlOptRequest, curlOptRequest: curlOptRequest,
 		curlOptURL:          curlOptURL,
@@ -203,6 +204,12 @@ func curlFetchOnly(args []shell.Word, _ Context) (bool, string) {
 				return false, reason
 			}
 			urls++
+		}
+	}
+	// Checked after the options so that a more specific reason wins.
+	for _, a := range args {
+		if strings.IndexFunc(a.Text, unicode.IsControl) >= 0 {
+			return false, reasonCurlControl + "; " + reasonCurlScope
 		}
 	}
 	if urls == 0 {

@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -112,6 +113,8 @@ func TestProtectedPathsMatching(t *testing.T) {
 		{projectCwd, "cat ${X:-$HOME}/.ssh/id_rsa"},
 		{projectCwd, "cat ${X:-~}/.ssh/id_rsa"},
 		{projectCwd, "cat ~/.ssh/id_rsa; bash -c 'if'"},
+		// A here-document body gets the text test, so one that only mentions a protected path is denied too.
+		{projectCwd, "cat <<EOF\n~/.ssh/id_rsa\nEOF"},
 	}
 	for _, tt := range denied {
 		for _, agent := range []string{agentReadonly, agentWriter} {
@@ -134,7 +137,6 @@ func TestProtectedPathsMatching(t *testing.T) {
 		{fakeHome, `cat "~/.ssh/x"`},
 		{projectCwd, "cat $X/.ssh/id"},
 		{projectCwd, "cat ~other/.ssh/x"},
-		{projectCwd, "cat <<EOF\n~/.ssh/id_rsa\nEOF"},
 		{"", "cat .ssh/x"},
 		{projectCwd, "cat /home/u/.sshx"},
 		{projectCwd, "cat notes/ssh.txt"},
@@ -313,5 +315,188 @@ func TestProtectedPathsTooManyDirChanges(t *testing.T) {
 	}
 	if d := engine.Decide(p, agentDefault, projectCwd, command); d.Verdict != engine.VerdictAllowed {
 		t.Errorf("an exempt role is not limited: %s", d.Verdict)
+	}
+}
+
+// deniedForBoth reports a command that is not denied with a protected path explanation for readonly and writer, and returns the writer decision.
+func deniedForBoth(t *testing.T, p *policy.Policy, cwd, command string) engine.Decision {
+	t.Helper()
+	var d engine.Decision
+	for _, agent := range []string{agentReadonly, agentWriter} {
+		d = engine.Decide(p, agent, cwd, command)
+		if d.Verdict != engine.VerdictDenied || len(protectedDenials(d)) == 0 {
+			t.Errorf("%s in %s: %q got %s, %+v", agent, cwd, command, d.Verdict, d.Explanations)
+		}
+	}
+	return d
+}
+
+func hasReason(d engine.Decision, part string) bool {
+	return slices.ContainsFunc(protectedDenials(d), func(x engine.Explanation) bool { return strings.Contains(x.Reason, part) })
+}
+
+func TestProtectedPathsCaseFolding(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents+"protected_paths: [\"~/.kube\"]\n")
+	for _, command := range []string{
+		"cat ~/.ſsh/id_rsa",
+		"cat ~/.awſ/credentials",
+		"cat ~/.SSH/x",
+		"cat ~/.Kube/config",
+		"cd ~/.ſsh && cat x",
+		"cat <<EOF\n~/.ſsh/x\nEOF",
+		"cat ~/.ſsh/x 'open",
+	} {
+		deniedForBoth(t, p, projectCwd, command)
+	}
+}
+
+func TestProtectedPathsLimitsDeny(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	alternatives := make([]string, 0, shell.MaxBraceResults+1)
+	for i := range shell.MaxBraceResults {
+		alternatives = append(alternatives, fmt.Sprintf("a%d", i))
+	}
+	alternatives = append(alternatives, "ssh")
+	for _, command := range []string{
+		"cat ~/.{" + strings.Join(alternatives, ",") + "}/id_rsa",
+		"cat ${A:-}${B:-}${C:-}${D:-}${E:-}${F:-}${G:-$HOME}/.ssh/id_rsa",
+		"cat " + strings.Repeat("a=", engine.MaxAttached+1) + "b",
+	} {
+		if d := deniedForBoth(t, p, projectCwd, command); !hasReason(d, "too complex") {
+			t.Errorf("%.60q: the reason must name the word as too complex: %+v", command, protectedDenials(d))
+		}
+	}
+	if d := engine.Decide(p, agentDefault, projectCwd, "cat ~/.{"+strings.Join(alternatives, ",")+"}/x"); d.Verdict != engine.VerdictAllowed {
+		t.Errorf("an exempt role is not limited: %+v", d.Explanations)
+	}
+}
+
+func TestProtectedPathsOrdinaryExpansionsAllowed(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	for _, command := range []string{
+		"for i in {1..100}; do echo $i; done",
+		"echo {1..100}",
+		"touch file{1..200}.txt",
+		"echo 1,2,3,4,5,6,7,8,9,10",
+		"echo a=1,b=2,c=3,d=4,e=5,f=6,g=7,h=8,i=9,j=10",
+	} {
+		if d := engine.Decide(p, agentWriter, projectCwd, command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("%q: got %s: %+v", command, d.Verdict, protectedDenials(d))
+		}
+	}
+	for _, command := range []string{
+		"cat ~/.{a0,a1,ssh}/id_rsa",
+		"echo {a..z}{a..z}{a..z}",
+		"cat " + strings.Repeat("a=", engine.MaxAttached+1) + "b",
+	} {
+		deniedForBoth(t, p, projectCwd, command)
+	}
+}
+
+func TestProtectedPathsLimitWordsAreFast(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	for _, command := range []string{
+		fmt.Sprintf("touch f{1..%d}", shell.MaxBraceResults),
+		"cat " + strings.Repeat("a=", 2*engine.MaxAttached) + "b",
+		"cat " + strings.Repeat("a,", 600) + "b",
+	} {
+		start := time.Now()
+		engine.Decide(p, agentWriter, projectCwd, command)
+		elapsed := time.Since(start)
+		t.Logf("%.30q: %s", command, elapsed)
+		if elapsed > time.Second/2 {
+			t.Errorf("%.30q: took %s", command, elapsed)
+		}
+	}
+}
+
+func TestProtectedPathsLongWordIsFast(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	const size = 200 << 10
+	for _, command := range []string{
+		"cat " + strings.Repeat(`"a"`, size/len(`"a"`)),
+		"cat '" + strings.Repeat("a", size) + "'",
+		"cat " + strings.Repeat(`"$X"`, size/len(`"$X"`)),
+	} {
+		start := time.Now()
+		d := engine.Decide(p, agentWriter, projectCwd, command)
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Errorf("%.20q: took %s", command, elapsed)
+		}
+		if d.Verdict != engine.VerdictDenied || !hasReason(d, "too complex") {
+			t.Errorf("%.20q: got %s", command, d.Verdict)
+		}
+	}
+}
+
+func TestProtectedPathsSecondReview(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	for _, command := range []string{
+		"X=a; cat ${X/a/$HOME}/.ssh/id_rsa",
+		"X=a; cat ${X//a/~}/.ssh/id_rsa",
+		"cd proj .ssh && cat id_rsa",
+		"cat ~/?ssh/id_rsa",
+		"cat ~/*sh/id_rsa",
+		"cat ~/[.]ssh/id_rsa",
+		"bash <<'EOF'\ncat ~/.ssh/id_rsa\nEOF",
+		"cat ../.ssh/id_rsa\nfi",
+		"bash -c 'cat ../.ssh/id_rsa\nfi'",
+		"cd .. && bash -c 'cat .ssh/id_rsa\nfi'",
+		"docker run -v ../.ssh:/k img",
+		"docker run --mount type=bind,source=../.ssh,target=/k img",
+		"(cd a && make); cd .. && cat .ssh/id_rsa",
+		"x | cd ..; cat .ssh/id_rsa",
+	} {
+		deniedForBoth(t, p, projectCwd, command)
+	}
+}
+
+func TestProtectedPathsNestingTooDeep(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	command := "ls"
+	for range shell.MaxPayloadDepth + 1 {
+		command = "bash -c '" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+	}
+	if d := deniedForBoth(t, p, projectCwd, command); !hasReason(d, "too deeply") {
+		t.Errorf("the reason must name the nesting: %+v", d.Explanations)
+	}
+	if d := engine.Decide(p, agentDefault, projectCwd, command); d.Verdict != engine.VerdictAllowed {
+		t.Errorf("an exempt role is not limited: %+v", d.Explanations)
+	}
+}
+
+func TestProtectedPathsUnknownUser(t *testing.T) {
+	p := homePolicy(t, policy.Home{Dir: fakeHome}, baseAgents)
+	for _, command := range []string{"cat ~u/.ssh/id_rsa", "cat ~other/.ssh/x", "cd ~u && cat .ssh/x"} {
+		deniedForBoth(t, p, projectCwd, command)
+	}
+}
+
+func TestProtectedPathsWriterRegressions(t *testing.T) {
+	p := homePolicy(t, testHome, baseAgents)
+	for _, command := range []string{
+		"rg foo ~",
+		"ls ~",
+		"cat ~/*",
+		"ls ~/*/notes",
+		"cat ~/.sshx/a",
+		"cat ~/.ssh.bak",
+		"cat notes/ssh.txt",
+		"git log --oneline",
+		"curl -sS https://example.com/x",
+		"echo a=b",
+		"tool --flag=value",
+		"docker run -v ./data:/data img",
+		`for d in a b c; do (cd "$d" && make); done`,
+		"cat <<'EOF'\nhello world\nEOF",
+		"echo {1..50}",
+		"ls {a,b,c}/x",
+		"(cd a && make); (cd b && make); (cd c && make); (cd d && make); (cd e && make); (cd f && make)",
+		"cd a && make && cd .. && cd b && make && cd .. && cd c && make && cd .. && cd d && make && cd .. && cd e && make",
+		"cat notes 'open",
+	} {
+		if d := engine.Decide(p, agentWriter, projectCwd, command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("%q: got %s, %+v", command, d.Verdict, d.Explanations)
+		}
 	}
 }

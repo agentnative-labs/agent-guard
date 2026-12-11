@@ -80,8 +80,19 @@ type Analysis struct {
 	Findings      []Finding
 	// PathWords are all words the walk visits, outside commands too (assignments, loop lists, redirection targets), except heredoc bodies.
 	PathWords []PathWord
-	// DirChanges are the path texts of cd and pushd targets, the bases of relative paths.
-	DirChanges []string
+	// DirEvents are cd and pushd targets and the scopes that undo them, in source order; they give the bases of relative paths.
+	DirEvents []DirEvent
+	// Heredocs are the raw here-document bodies, which a shell reading its script from stdin would run.
+	Heredocs []string
+	// Unparsed are nested payloads that failed to parse.
+	Unparsed []Unparsed
+}
+
+// Unparsed is a nested payload that failed to parse; DirEvents counts the directory events before it.
+type Unparsed struct {
+	Text      string
+	Source    string
+	DirEvents int
 }
 
 // Analyze returns commands and findings in source order. A parse error is returned as is; one inside a nested payload is a KindPayloadParse finding.
@@ -97,7 +108,10 @@ func analyze(src string, depth int, out *Analysis) error {
 	if err != nil {
 		return err
 	}
-	w := &walker{src: src, depth: depth, out: out, heredocs: map[*syntax.Word]bool{}}
+	w := &walker{
+		src: src, depth: depth, out: out, heredocs: map[*syntax.Word]bool{},
+		stages: map[*syntax.Stmt]bool{}, dirChanges: map[*syntax.CallExpr]DirEvent{},
+	}
 	syntax.Walk(file, w.visit)
 	return nil
 }
@@ -108,16 +122,39 @@ type walker struct {
 	out   *Analysis
 	// heredocs are body words: data, not paths; substitutions inside them are still walked.
 	heredocs map[*syntax.Word]bool
+	// open holds the nodes being walked, so the end of a node is known when Walk reports nil.
+	open []syntax.Node
+	// stages are pipeline stages that run in a subshell.
+	stages map[*syntax.Stmt]bool
+	// dirChanges take effect at the end of their command, after its own words.
+	dirChanges map[*syntax.CallExpr]DirEvent
 }
 
 func (w *walker) visit(node syntax.Node) bool {
+	if node == nil {
+		w.leave()
+		return true
+	}
+	w.open = append(w.open, node)
 	switch n := node.(type) {
 	case *syntax.CallExpr:
 		w.call(n)
 	case *syntax.DeclClause:
 		w.decl(n)
+	case *syntax.Subshell:
+		w.dirEvent(DirEvent{Kind: DirScopeStart})
 	case *syntax.CmdSubst, *syntax.ProcSubst:
+		w.dirEvent(DirEvent{Kind: DirScopeStart})
 		w.finding(KindSubstitution, node)
+	case *syntax.BinaryCmd:
+		// zsh runs the last stage in the current shell, so only the stages before it are scoped.
+		if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
+			w.stages[n.X] = true
+		}
+	case *syntax.Stmt:
+		if w.stages[n] {
+			w.dirEvent(DirEvent{Kind: DirScopeStart})
+		}
 	case *syntax.FuncDecl:
 		w.finding(KindFunction, node)
 	case *syntax.ExtGlob:
@@ -127,6 +164,7 @@ func (w *walker) visit(node syntax.Node) bool {
 	case *syntax.Redirect:
 		if n.Hdoc != nil {
 			w.heredocs[n.Hdoc] = true
+			w.out.Heredocs = append(w.out.Heredocs, w.slice(n.Hdoc.Pos(), n.Hdoc.End()))
 		}
 		w.redirect(n)
 	case *syntax.Word:
@@ -135,6 +173,30 @@ func (w *walker) visit(node syntax.Node) bool {
 		}
 	}
 	return true
+}
+
+func (w *walker) leave() {
+	if len(w.open) == 0 {
+		return
+	}
+	node := w.open[len(w.open)-1]
+	w.open = w.open[:len(w.open)-1]
+	switch n := node.(type) {
+	case *syntax.CallExpr:
+		if ev, ok := w.dirChanges[n]; ok {
+			w.dirEvent(ev)
+		}
+	case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+		w.dirEvent(DirEvent{Kind: DirScopeEnd})
+	case *syntax.Stmt:
+		if w.stages[n] {
+			w.dirEvent(DirEvent{Kind: DirScopeEnd})
+		}
+	}
+}
+
+func (w *walker) dirEvent(ev DirEvent) {
+	w.out.DirEvents = append(w.out.DirEvents, ev)
 }
 
 func (w *walker) finding(kind FindingKind, node syntax.Node) {
@@ -160,7 +222,7 @@ func (w *walker) call(n *syntax.CallExpr) {
 	source := w.slice(n.Args[0].Pos(), n.End())
 	assigns := assignNames(n.Assigns)
 	if i, ok := dirChangeIndex(words); ok {
-		w.out.DirChanges = append(w.out.DirChanges, dirChange(n.Args[i+1:], words[i+1:]))
+		w.dirChanges[n] = dirChange(n.Args[i+1:], words[i+1:])
 	}
 	if payload, ok := shellPayload(words); ok {
 		if len(assigns) > 0 {
@@ -205,6 +267,7 @@ func (w *walker) nested(payload, source string) {
 	// A payload that does not parse must not discard what the outer command already contributed.
 	if err := analyze(payload, w.depth+1, w.out); err != nil {
 		w.out.Findings = append(w.out.Findings, Finding{Kind: KindPayloadParse, Source: source})
+		w.out.Unparsed = append(w.out.Unparsed, Unparsed{Text: payload, Source: source, DirEvents: len(w.out.DirEvents)})
 	}
 }
 

@@ -28,6 +28,8 @@ const (
 	homePrefix       = "~/"
 	execBits         = 0o111
 	installHint      = "run agent-guard install"
+
+	detailDenyWithoutReason = "the hook returned a deny decision without a reason"
 )
 
 // onFailure exists since this Claude Code version.
@@ -233,6 +235,8 @@ func judgeClaude(res HookResult) (Status, string) {
 		return StatusFail, fmt.Sprintf("exit %d with output that is not a hook decision: %s", res.ExitCode, strings.TrimSpace(res.Stdout))
 	case strings.HasPrefix(reason, hook.BlockedPrefix):
 		return StatusOK, sampleBlocked()
+	case reason == "":
+		return StatusFail, detailDenyWithoutReason
 	default:
 		return StatusFail, reason
 	}

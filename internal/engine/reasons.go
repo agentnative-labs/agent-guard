@@ -36,6 +36,14 @@ func reasonTooManyDirChanges() string {
 	return fmt.Sprintf("the command changes directory too often (more than %d possible working directories) to analyse relative paths for protected paths; split it into smaller commands", maxBases)
 }
 
+func reasonTooComplexWord() string {
+	return "the word is too complex to analyse for protected paths (too many brace expansion results, expansion variants, path candidates, parts or characters); write it literally"
+}
+
+func reasonNestedTooDeep() string {
+	return "the command nests shells (`bash -c`) too deeply to analyse for protected paths; flatten the command"
+}
+
 func reasonRule(command, reason string) (string, string) {
 	return fmt.Sprintf("%s was blocked: %s", command, reason), guidance
 }

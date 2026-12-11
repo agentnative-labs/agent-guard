@@ -187,9 +187,11 @@ func blockText(d engine.Decision, repo policy.RepoFile) string {
 		if x.Verdict != engine.VerdictDenied {
 			continue
 		}
-		lines = append(lines, itemLead+escapeControl(x.Source)+": "+x.Reason)
-		if x.Advice != "" && !slices.Contains(advice, x.Advice) {
-			advice = append(advice, x.Advice)
+		lines = append(lines, itemLead+escapeControl(x.Source)+": "+escapeControl(x.Reason))
+		for _, a := range x.AdviceLines() {
+			if a = escapeControl(a); !slices.Contains(advice, a) {
+				advice = append(advice, a)
+			}
 		}
 	}
 	lines = append(lines, advice...)
