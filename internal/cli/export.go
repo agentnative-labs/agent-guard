@@ -17,12 +17,12 @@ var exportHarnesses = []string{export.HarnessOpenCode}
 
 func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		printf(stderr, "export: missing HARNESS (supported: %s)\n\n%s", strings.Join(exportHarnesses, ", "), usage(stderr))
+		errorf(stderr, "export: missing HARNESS (supported: %s)\n\n%s", strings.Join(exportHarnesses, ", "), usage(stderr))
 		return ExitError
 	}
 	name := args[0]
 	if name != export.HarnessOpenCode {
-		printf(stderr, "export: unknown harness %q (supported: %s)\n", name, strings.Join(exportHarnesses, ", "))
+		errorf(stderr, "export: unknown harness %q (supported: %s)\n", name, strings.Join(exportHarnesses, ", "))
 		return ExitError
 	}
 	fs := flag.NewFlagSet(cmdExport, flag.ContinueOnError)
@@ -32,7 +32,7 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if fs.NArg() > 0 {
-		printf(stderr, "export: unexpected argument %q\n\n%s", fs.Arg(0), usage(stderr))
+		errorf(stderr, "export: unexpected argument %q\n\n%s", fs.Arg(0), usage(stderr))
 		return ExitError
 	}
 
@@ -40,7 +40,7 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			printf(stderr, "export: %v\n", err)
+			errorf(stderr, "export: %v\n", err)
 			return ExitError
 		}
 		dir = wd
@@ -48,7 +48,7 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 
 	resolved, err := policy.Resolve(dir)
 	if err != nil {
-		printf(stderr, "policy error: %v\n", err)
+		errorf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
 	noticeStarterCreated(stderr, resolved.Path, resolved.Created)
@@ -58,7 +58,7 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	enc.SetIndent("", jsonIndent)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(cfg); err != nil {
-		printf(stderr, "export: %v\n", err)
+		errorf(stderr, "export: %v\n", err)
 		return ExitError
 	}
 	for _, n := range notes {

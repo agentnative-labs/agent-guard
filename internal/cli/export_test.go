@@ -16,6 +16,9 @@ func SetHarnessEnv(t *testing.T, env harness.Env) {
 	t.Cleanup(func() { newHarnessEnv = orig })
 }
 
+// CommentsAreSafeToDim exposes the trust listing's comment dimming decision.
+func CommentsAreSafeToDim(escaped string) bool { return commentsAreSafeToDim(escaped) }
+
 // SetColor forces the color decision of every writer for the duration of the test.
 func SetColor(t *testing.T, enabled bool) {
 	t.Helper()

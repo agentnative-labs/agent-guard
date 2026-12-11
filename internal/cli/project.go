@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.yaml.in/yaml/v3"
 	"golang.org/x/term"
 
 	"github.com/semiherdogan/agent-guard/internal/policy"
@@ -40,6 +41,14 @@ const (
 	ruleWidth      = 40
 	gutterSep      = "|"
 
+	blankChars    = " \t"
+	commentMarker = "#"
+	doubleQuote   = '"'
+	singleQuote   = '\''
+	escapeRune    = '\\'
+
+	initHint = "It is not applied yet: after editing it, run agent-guard trust yourself in a terminal to review and approve it."
+
 	projectFileMode os.FileMode = 0o644
 )
 
@@ -57,7 +66,7 @@ func askYes(cmd string, stdin io.Reader, out *ui.Printer, stderr io.Writer, prom
 	out.Printf("%s", out.Emph(prompt))
 	answer, err := bufio.NewReader(stdin).ReadString(answerEnd)
 	if err != nil && !errors.Is(err, io.EOF) {
-		printf(stderr, "%s: %v\n", cmd, err)
+		errorf(stderr, "%s: %v\n", cmd, err)
 		return ExitError
 	}
 	if !slices.Contains(trustAnswers, strings.ToLower(strings.TrimSpace(answer))) {
@@ -79,7 +88,7 @@ func dirArg(name string, args []string, stderr io.Writer) (string, bool) {
 	case maxDirArgs:
 		return fs.Arg(0), true
 	default:
-		printf(stderr, "%s: expected at most one DIR\n\n%s", name, usage(stderr))
+		errorf(stderr, "%s: expected at most one DIR\n\n%s", name, usage(stderr))
 		return "", false
 	}
 }
@@ -91,27 +100,27 @@ func runInit(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	}
 	proj, err := project.Find(dir)
 	if err != nil {
-		printf(stderr, "init: %v\n", err)
+		errorf(stderr, "init: %v\n", err)
 		return ExitError
 	}
 	path := filepath.Join(proj.Root, policy.ProjectFileName)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, projectFileMode)
 	if errors.Is(err, fs.ErrExist) {
-		printf(stderr, "init: %s already exists and was not changed\n", path)
+		errorf(stderr, "init: %s already exists and was not changed\n", path)
 		return ExitError
 	}
 	if err != nil {
-		printf(stderr, "init: %v\n", err)
+		errorf(stderr, "init: %v\n", err)
 		return ExitError
 	}
 	_, werr := f.Write(policy.ProjectStarter())
 	if cerr := f.Close(); werr != nil || cerr != nil {
 		_ = os.Remove(path)
-		printf(stderr, "init: %s: %v\n", path, errors.Join(werr, cerr))
+		errorf(stderr, "init: %s: %v\n", path, errors.Join(werr, cerr))
 		return ExitError
 	}
 	p := newPrinter(stdout)
-	p.Printf("%s %s\nIt is not applied yet: after editing it, run agent-guard trust yourself in a terminal to review and approve it.\n", p.Success(createdWord), escapeControl(path))
+	p.Printf("%s %s\n%s\n", p.Success(createdWord), p.Emph(escapeControl(path)), p.Muted(initHint))
 	return ExitOK
 }
 
@@ -121,31 +130,31 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if !stdinIsTerminal(stdin) {
-		printf(stderr, "trust: stdin is not a terminal; trust must be run by the user in a terminal\n")
+		errorf(stderr, "trust: stdin is not a terminal; trust must be run by the user in a terminal\n")
 		return ExitError
 	}
 	loaded, err := policy.Load()
 	if err != nil {
-		printf(stderr, "policy error: %v\n", err)
+		errorf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
 	noticeStarterCreated(stderr, loaded.Path, loaded.Created)
 	proj, err := project.Find(dir)
 	if err != nil {
-		printf(stderr, "trust: %v\n", err)
+		errorf(stderr, "trust: %v\n", err)
 		return ExitError
 	}
 	repo := policy.ReadRepoFile(proj.Root)
 	switch {
 	case repo.Status == policy.RepoNone:
-		printf(stderr, "trust: no %s at the project root %s\n", policy.ProjectFileName, proj.Root)
+		errorf(stderr, "trust: no %s at the project root %s\n", policy.ProjectFileName, proj.Root)
 		return ExitError
 	case !repo.Usable():
-		printf(stderr, "trust: %s %s\n", repo.Path, repo.Reason)
+		errorf(stderr, "trust: %s %s\n", repo.Path, repo.Reason)
 		return ExitError
 	}
 	if err := loaded.CheckRepoFile(proj.Key, repo.Data); err != nil {
-		printf(stderr, "trust: %s is invalid: %v\n", repo.Path, err)
+		errorf(stderr, "trust: %s is invalid: %v\n", repo.Path, err)
 		return ExitError
 	}
 
@@ -158,32 +167,100 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	storePath := trust.Path(filepath.Dir(loaded.Path))
 	store, err := trust.Load(storePath)
 	if err != nil {
-		printf(stderr, "trust: %v\n", err)
+		errorf(stderr, "trust: %v\n", err)
 		return ExitError
 	}
 	store.Add(proj.Key, repo.Path, repo.SHA256, time.Now())
 	if err := trust.Save(storePath, store); err != nil {
-		printf(stderr, "trust: %v\n", err)
+		errorf(stderr, "trust: %v\n", err)
 		return ExitError
 	}
-	out.Printf("%s %s for project %s\n", out.Success(trustedWord), escapeControl(repo.Path), escapeControl(proj.Key))
+	out.Printf("%s %s for project %s\n", out.Success(trustedWord), out.Emph(escapeControl(repo.Path)), out.Emph(escapeControl(proj.Key)))
 	return ExitOK
 }
 
-// printTrustReview shows the header and the escaped file; only the gutter and rules are styled, never the content.
+// printTrustReview shows the header and the escaped file; styling only wraps whole lines of the already escaped text.
 func printTrustReview(out *ui.Printer, project, file, sum, escaped string) {
-	out.Printf("%-*s %s\n", reviewKeyWidth, "project:", project)
-	out.Printf("%-*s %s\n", reviewKeyWidth, "file:", file)
-	out.Printf("%-*s %s\n", reviewKeyWidth, "sha256:", sum)
+	header := func(key, value string) {
+		out.Printf("%s%s %s\n", out.Muted(key), strings.Repeat(" ", reviewKeyWidth-len(key)), out.Emph(value))
+	}
+	header("project:", project)
+	header("file:", file)
+	header("sha256:", sum)
 	out.Blank()
 	rule := out.Muted(strings.Repeat(ruleChar, ruleWidth))
 	lines := strings.Split(strings.TrimSuffix(escaped, lineEnd), lineEnd)
 	gutter := len(strconv.Itoa(len(lines)))
+	dim := commentsAreSafeToDim(escaped)
 	out.Printf("%s\n", rule)
 	for i, line := range lines {
+		if dim && isCommentLine(line) {
+			line = out.Muted(line)
+		}
 		out.Printf("%s %s\n", out.Muted(fmt.Sprintf("%*d %s", gutter, i+1, gutterSep)), line)
 	}
 	out.Printf("%s\n", rule)
+}
+
+func isCommentLine(line string) bool {
+	return strings.HasPrefix(strings.TrimLeft(line, blankChars), commentMarker)
+}
+
+// commentsAreSafeToDim reports whether every line starting with # is a YAML comment. Inside a block scalar or a quoted scalar that spans lines such a line is content that takes effect, so dimming it would hide what the file does; anything not provably free of those constructs, including unparsable text, answers false.
+func commentsAreSafeToDim(escaped string) bool {
+	dec := yaml.NewDecoder(strings.NewReader(escaped))
+	src := strings.Split(escaped, lineEnd)
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		if err != nil || hasMultiLineScalar(&doc, src) {
+			return false
+		}
+	}
+}
+
+func hasMultiLineScalar(n *yaml.Node, src []string) bool {
+	if n.Kind == yaml.ScalarNode {
+		switch {
+		case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+			return true
+		case n.Style&yaml.DoubleQuotedStyle != 0:
+			return !quoteClosesOnLine(n, src, doubleQuote)
+		case n.Style&yaml.SingleQuotedStyle != 0:
+			return !quoteClosesOnLine(n, src, singleQuote)
+		}
+	}
+	return slices.ContainsFunc(n.Content, func(c *yaml.Node) bool { return hasMultiLineScalar(c, src) })
+}
+
+// quoteClosesOnLine looks for the opening quote at or after the node position (an anchor or tag may come first) and then for its closing quote on the same line; any doubt answers false.
+func quoteClosesOnLine(n *yaml.Node, src []string, quote rune) bool {
+	if n.Line < 1 || n.Line > len(src) || n.Column < 1 {
+		return false
+	}
+	runes := []rune(src[n.Line-1])
+	if n.Column > len(runes) {
+		return false
+	}
+	rest := runes[n.Column-1:]
+	open := slices.Index(rest, quote)
+	if open < 0 {
+		return false
+	}
+	for i := open + 1; i < len(rest); i++ {
+		switch {
+		case quote == doubleQuote && rest[i] == escapeRune:
+			i++
+		case rest[i] == quote && quote == singleQuote && i+1 < len(rest) && rest[i+1] == singleQuote:
+			i++
+		case rest[i] == quote:
+			return true
+		}
+	}
+	return false
 }
 
 func runUntrust(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -193,30 +270,31 @@ func runUntrust(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	}
 	proj, err := project.Find(dir)
 	if err != nil {
-		printf(stderr, "untrust: %v\n", err)
+		errorf(stderr, "untrust: %v\n", err)
 		return ExitError
 	}
 	storePath, err := policy.TrustStorePath()
 	if err != nil {
-		printf(stderr, "untrust: %v\n", err)
+		errorf(stderr, "untrust: %v\n", err)
 		return ExitError
 	}
 	store, err := trust.Load(storePath)
 	if err != nil {
-		printf(stderr, "untrust: %v\n", err)
+		errorf(stderr, "untrust: %v\n", err)
 		return ExitError
 	}
 	out := newPrinter(stdout)
 	removed := store.Remove(proj.Key)
+	key := escapeControl(proj.Key)
 	if removed == 0 {
-		out.Printf("%s\n", out.Muted(fmt.Sprintf("no trust records for project %s", escapeControl(proj.Key))))
+		out.Printf("%s%s\n", out.Muted("no trust records for project "), out.Emph(key))
 		return ExitOK
 	}
 	if err := trust.Save(storePath, store); err != nil {
-		printf(stderr, "untrust: %v\n", err)
+		errorf(stderr, "untrust: %v\n", err)
 		return ExitError
 	}
-	out.Printf("%s %d trust record(s) for project %s\n", out.Success(removedWord), removed, escapeControl(proj.Key))
+	out.Printf("%s %d trust record(s) for project %s\n", out.Success(removedWord), removed, out.Emph(key))
 	return ExitOK
 }
 

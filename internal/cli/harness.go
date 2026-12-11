@@ -35,6 +35,7 @@ const (
 
 	removeLabelUninstallFmt = "remove %s"
 	removeLabelInstallFmt   = "remove misplaced or duplicate %s"
+	agentLabel              = "agent:"
 	noAgentLabel            = "none (the default role applies)"
 	notDetectedNoteFmt      = "note: %s was not detected on this machine; it is being set up at %s because it was named explicitly"
 )
@@ -66,13 +67,13 @@ func parseHarnessFlags(name string, args []string, stderr io.Writer, withYes, wi
 		return f, nil, false
 	}
 	if fs.NArg() != 0 {
-		printf(stderr, "%s: unexpected argument %q\n\n%s", name, fs.Arg(0), usage(stderr))
+		errorf(stderr, "%s: unexpected argument %q\n\n%s", name, fs.Arg(0), usage(stderr))
 		return f, nil, false
 	}
 	f.names = harness.ParseNames(*names)
 	selected, err := harness.Select(f.names)
 	if err != nil {
-		printf(stderr, "%s: %v\n", name, err)
+		errorf(stderr, "%s: %v\n", name, err)
 		return f, nil, false
 	}
 	return f, selected, true
@@ -84,13 +85,13 @@ func withAgent(selected []harness.Harness, agent string, stderr io.Writer) ([]ha
 		return selected, true
 	}
 	if err := harness.ValidateAgentName(agent); err != nil {
-		printf(stderr, "%s: %v\n", cmdInstall, err)
+		errorf(stderr, "%s: %v\n", cmdInstall, err)
 		return nil, false
 	}
 	out := make([]harness.Harness, len(selected))
 	for i, h := range selected {
 		if h.WithAgent == nil {
-			printf(stderr, "%s: %s: --%s ignored, %s has its own agent identity\n", cmdInstall, h.Name, flagAgent, h.Name)
+			errorf(stderr, "%s: %s: --%s ignored, %s has its own agent identity\n", cmdInstall, h.Name, flagAgent, h.Name)
 			out[i] = h
 			continue
 		}
@@ -150,7 +151,7 @@ func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		for _, h := range selected {
 			snippet, err := h.Snippet(env)
 			if err != nil {
-				printf(stderr, "%s: %s: %v\n", cmdInstall, h.Name, err)
+				errorf(stderr, "%s: %s: %v\n", cmdInstall, h.Name, err)
 				return ExitError
 			}
 			printf(stdout, "%s", snippet)
@@ -160,7 +161,7 @@ func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// Load first: a hook installed against an invalid policy would block every Bash call.
 	loaded, err := policy.Load()
 	if err != nil {
-		printf(stderr, "policy error: %v\n", err)
+		errorf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
 	noticeStarterCreated(stderr, loaded.Path, loaded.Created)
@@ -198,7 +199,7 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 	for _, h := range found {
 		p, err := plan(h, env)
 		if err != nil {
-			printf(stderr, "%s: %s: %v\n", cmd, h.Name, err)
+			errorf(stderr, "%s: %s: %v\n", cmd, h.Name, err)
 			failed = true
 			continue
 		}
@@ -226,7 +227,7 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 
 	if !f.yes {
 		if !stdinIsTerminal(stdin) {
-			printf(stderr, "%s: stdin is not a terminal; pass --%s to apply, or use install --%s to print the snippet\n", cmd, flagYes, flagPrint)
+			errorf(stderr, "%s: stdin is not a terminal; pass --%s to apply, or use install --%s to print the snippet\n", cmd, flagYes, flagPrint)
 			return ExitError
 		}
 		if code := askYes(cmd, stdin, out, stderr, applyPrompt, "not applied"); code != ExitOK {
@@ -238,7 +239,7 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 	for _, p := range changes {
 		backup, err := p.Apply(env.Now())
 		if err != nil {
-			printf(stderr, "%s: %s: %v\n", cmd, p.Harness, err)
+			errorf(stderr, "%s: %s: %v\n", cmd, p.Harness, err)
 			return ExitError
 		}
 		switch {
@@ -261,7 +262,7 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 func describePlan(out *ui.Printer, p harness.Plan, noChange string) {
 	head := out.Heading(p.Harness) + planIndent + escapeControl(p.Path)
 	if p.Target != p.Path {
-		head += fmt.Sprintf(" (symbolic link to %s)", escapeControl(p.Target))
+		head += out.Muted(fmt.Sprintf(" (symbolic link to %s)", escapeControl(p.Target)))
 	}
 	out.Printf("%s\n", head)
 	if p.UsesAgent {
@@ -269,7 +270,7 @@ func describePlan(out *ui.Printer, p harness.Plan, noChange string) {
 		if agent == "" {
 			agent = noAgentLabel
 		}
-		out.Printf("%sagent: %s\n", planIndent, escapeControl(agent))
+		out.Printf("%s%s %s\n", planIndent, out.Muted(agentLabel), escapeControl(agent))
 	}
 	switch p.Change {
 	case harness.ChangeNone:

@@ -12,6 +12,11 @@ import (
 	"github.com/semiherdogan/agent-guard/internal/ui"
 )
 
+const (
+	projectLabel  = "project:"
+	repoFileLabel = "repo file:"
+)
+
 func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmdCheck, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -21,7 +26,7 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if fs.NArg() == 0 {
-		printf(stderr, "check: missing COMMAND after --\n\n%s", usage(stderr))
+		errorf(stderr, "check: missing COMMAND after --\n\n%s", usage(stderr))
 		return ExitError
 	}
 	command := strings.Join(fs.Args(), " ")
@@ -30,7 +35,7 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			printf(stderr, "check: %v\n", err)
+			errorf(stderr, "check: %v\n", err)
 			return ExitError
 		}
 		dir = wd
@@ -38,7 +43,7 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 
 	resolved, err := policy.Resolve(dir)
 	if err != nil {
-		printf(stderr, "policy error: %v\n", err)
+		errorf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
 	noticeStarterCreated(stderr, resolved.Path, resolved.Created)
@@ -53,23 +58,37 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 
 func printDecision(p *ui.Printer, d engine.Decision, r policy.Resolved) {
 	p.Printf("%s\n", verdictStyled(p, d.Verdict, fmt.Sprintf("%s (agent %s, role %s)", d.Verdict, d.AgentName(), d.Role)))
-	p.Printf("project: %s\n", escapeControl(r.Project.Key))
-	p.Printf("repo file: %s\n", describeRepoFile(r.Repo))
+	p.Printf("%s %s\n", p.Muted(projectLabel), escapeControl(r.Project.Key))
+	p.Printf("%s %s\n", p.Muted(repoFileLabel), describeRepoFile(p, r.Repo))
 	for _, x := range d.Explanations {
 		p.Printf("%s\n", verdictStyled(p, x.Verdict, x.Line(d.Role)))
 	}
 }
 
-func describeRepoFile(r policy.RepoFile) string {
+func repoStatusStyle(p *ui.Printer, s policy.RepoStatus) ui.Style {
+	switch s {
+	case policy.RepoTrusted:
+		return p.Success
+	case policy.RepoUntrusted:
+		return p.Warning
+	case policy.RepoUnusable:
+		return p.Failure
+	default:
+		return p.Muted
+	}
+}
+
+func describeRepoFile(p *ui.Printer, r policy.RepoFile) string {
 	path := escapeControl(r.Path)
+	status := repoStatusStyle(p, r.Status)(r.Status.String())
 	switch r.Status {
 	case policy.RepoTrusted:
-		return fmt.Sprintf("%s, %s", r.Status, path)
+		return fmt.Sprintf("%s, %s", status, path)
 	case policy.RepoUntrusted:
-		return fmt.Sprintf("%s, %s is ignored; run agent-guard trust to apply it", r.Status, path)
+		return fmt.Sprintf("%s, %s is ignored; run agent-guard trust to apply it", status, path)
 	case policy.RepoUnusable:
-		return fmt.Sprintf("%s, %s %s, so it is ignored", r.Status, path, escapeControl(r.Reason))
+		return fmt.Sprintf("%s, %s %s, so it is ignored", status, path, escapeControl(r.Reason))
 	default:
-		return r.Status.String()
+		return status
 	}
 }

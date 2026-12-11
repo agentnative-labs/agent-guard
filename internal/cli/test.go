@@ -41,13 +41,13 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if fs.NArg() > maxArgsForTests {
-		printf(stderr, "test: expected at most one FILE\n\n%s", usage(stderr))
+		errorf(stderr, "test: expected at most one FILE\n\n%s", usage(stderr))
 		return ExitError
 	}
 
 	globalPath, err := policy.GlobalPath()
 	if err != nil {
-		printf(stderr, "test: %v\n", err)
+		errorf(stderr, "test: %v\n", err)
 		return ExitError
 	}
 	path := filepath.Join(filepath.Dir(globalPath), casesFileName)
@@ -57,12 +57,12 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 
 	cases, err := loadCases(path)
 	if err != nil {
-		printf(stderr, "test: %v\n", err)
+		errorf(stderr, "test: %v\n", err)
 		return ExitError
 	}
 	loaded, err := policy.LoadFrom(globalPath)
 	if err != nil {
-		printf(stderr, "policy error: %v\n", err)
+		errorf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
 	noticeStarterCreated(stderr, loaded.Path, loaded.Created)
@@ -76,7 +76,7 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		if !ok {
 			resolved, err := loaded.Resolve(c.Cwd)
 			if err != nil {
-				printf(stderr, "policy error: cwd %s: %v\n", c.Cwd, err)
+				errorf(stderr, "policy error: cwd %s: %v\n", c.Cwd, err)
 				return ExitError
 			}
 			p = resolved.Policy
@@ -87,7 +87,7 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 			continue
 		}
 		failed++
-		out.Printf("%s command %q agent %q: expected %s, got %s\n", out.Failure(failLabel), c.Command, c.Agent, c.Expect, verdictName(d.Verdict))
+		out.Printf("%s %s %q %s %q: %s %s, %s %s\n", out.Failure(failLabel), out.Muted("command"), c.Command, out.Muted("agent"), c.Agent, out.Muted("expected"), c.Expect, out.Muted("got"), verdictName(d.Verdict))
 		for _, x := range d.Explanations {
 			out.Printf("  %s\n", verdictStyled(out, x.Verdict, x.Line(d.Role)))
 		}

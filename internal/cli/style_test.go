@@ -76,8 +76,9 @@ func TestCheckColor(t *testing.T) {
 		plain := stripSGR(line)
 		styled := strings.HasPrefix(line, escape)
 		isVerdict := strings.HasPrefix(plain, "allowed") || strings.HasPrefix(plain, "denied")
-		if styled != isVerdict {
-			t.Errorf("line %q: styled %v, verdict line %v", line, styled, isVerdict)
+		isLabel := strings.HasPrefix(plain, "project:") || strings.HasPrefix(plain, "repo file:")
+		if styled != (isVerdict || isLabel) {
+			t.Errorf("line %q: styled %v, verdict line %v, label line %v", line, styled, isVerdict, isLabel)
 		}
 	}
 }

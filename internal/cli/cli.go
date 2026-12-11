@@ -20,6 +20,9 @@ const (
 const (
 	programName = "agent-guard"
 
+	starterNoticePrefix = programName + ": created starter policy at "
+	errorLabelEnd       = ":"
+
 	cmdCheck   = "check"
 	cmdTest    = "test"
 	cmdHook    = "hook"
@@ -93,8 +96,21 @@ func verdictStyled(p *ui.Printer, v engine.Verdict, line string) string {
 
 func noticeStarterCreated(w io.Writer, path string, created bool) {
 	if created {
-		printf(w, "agent-guard: created starter policy at %s\n", path)
+		p := newPrinter(w)
+		p.Printf("%s%s\n", p.Muted(starterNoticePrefix), p.Emph(path))
 	}
+}
+
+// errorf writes an error message to w, styling the leading label up to the first colon as a failure; the text is never changed.
+func errorf(w io.Writer, format string, a ...any) {
+	msg := fmt.Sprintf(format, a...)
+	label, rest, ok := strings.Cut(msg, errorLabelEnd)
+	if !ok || label == "" || strings.Contains(label, "\n") {
+		printf(w, "%s", msg)
+		return
+	}
+	p := newPrinter(w)
+	printf(w, "%s%s", p.Failure(label+errorLabelEnd), rest)
 }
 
 func printf(w io.Writer, format string, a ...any) {
