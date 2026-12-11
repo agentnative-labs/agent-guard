@@ -20,6 +20,12 @@ const (
 
 const HarnessClaude = "claude"
 
+// Prefixes the hook writes to stderr when it blocks; doctor recognizes a working decision by them.
+const (
+	BlockedPrefix = "agent-guard: blocked"
+	FailurePrefix = "agent-guard: guard failure, command blocked"
+)
+
 // adapter reads one harness payload from stdin, decides, and returns the exit code.
 type adapter func(stdin io.Reader, stdout, stderr io.Writer) int
 
@@ -74,7 +80,7 @@ func decide(req request) (engine.Decision, policy.Resolved, error) {
 // blockReason is the text the model sees: a header, then one line per denied explanation, then a note when an untrusted repository file was skipped.
 func blockReason(d engine.Decision, repo policy.RepoFile) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "agent-guard: blocked for agent %s (role %s)\n", d.AgentName(), d.Role)
+	fmt.Fprintf(&b, BlockedPrefix+" for agent %s (role %s)\n", d.AgentName(), d.Role)
 	for _, x := range d.Explanations {
 		if x.Verdict == engine.VerdictDenied {
 			fmt.Fprintf(&b, "%s\n", x.Line(d.Role))
@@ -87,7 +93,7 @@ func blockReason(d engine.Decision, repo policy.RepoFile) string {
 }
 
 func failClosed(stderr io.Writer, detail string) {
-	printf(stderr, "agent-guard: guard failure, command blocked: %s\n", detail)
+	printf(stderr, FailurePrefix+": %s\n", detail)
 }
 
 func supported() string {

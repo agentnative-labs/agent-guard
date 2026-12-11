@@ -18,6 +18,15 @@ const (
 	claudeKeyCommand   = "command"
 )
 
+// ClaudeSamplePayload is a PreToolUse payload for a Bash command, as Claude Code sends it, with no agent identity.
+func ClaudeSamplePayload(cwd, command string) ([]byte, error) {
+	return json.Marshal(map[string]any{
+		claudeKeyToolName:  claudeBashTool,
+		claudeKeyToolInput: map[string]string{claudeKeyCommand: command},
+		claudeKeyCwd:       cwd,
+	})
+}
+
 // stringField reads one exact key; a missing or null value is "". Maps are used instead of structs because encoding/json matches struct fields case-insensitively.
 func stringField(obj map[string]json.RawMessage, key string) (string, error) {
 	raw, ok := obj[key]

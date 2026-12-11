@@ -41,6 +41,21 @@ var stdinIsTerminal = func(stdin io.Reader) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
+// askYes prints prompt and reads one answer line. It returns ExitOK for yes, ExitFailed (after printing declined) for any other answer and ExitError when the read fails.
+func askYes(cmd string, stdin io.Reader, stdout, stderr io.Writer, prompt, declined string) int {
+	printf(stdout, "%s", prompt)
+	answer, err := bufio.NewReader(stdin).ReadString(answerEnd)
+	if err != nil && !errors.Is(err, io.EOF) {
+		printf(stderr, "%s: %v\n", cmd, err)
+		return ExitError
+	}
+	if !slices.Contains(trustAnswers, strings.ToLower(strings.TrimSpace(answer))) {
+		printf(stdout, "%s\n", declined)
+		return ExitFailed
+	}
+	return ExitOK
+}
+
 func dirArg(name string, args []string, stderr io.Writer) (string, bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -126,15 +141,9 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !strings.HasSuffix(content, lineEnd) {
 		content += lineEnd
 	}
-	printf(stdout, "project: %s\nfile: %s\nsha256: %s\n\n%s\n%s", escapeControl(proj.Key), escapeControl(repo.Path), repo.SHA256, content, trustPrompt)
-	answer, err := bufio.NewReader(stdin).ReadString(answerEnd)
-	if err != nil && !errors.Is(err, io.EOF) {
-		printf(stderr, "trust: %v\n", err)
-		return ExitError
-	}
-	if !slices.Contains(trustAnswers, strings.ToLower(strings.TrimSpace(answer))) {
-		printf(stdout, "not trusted\n")
-		return ExitFailed
+	printf(stdout, "project: %s\nfile: %s\nsha256: %s\n\n%s\n", escapeControl(proj.Key), escapeControl(repo.Path), repo.SHA256, content)
+	if code := askYes(cmdTrust, stdin, stdout, stderr, trustPrompt, "not trusted"); code != ExitOK {
+		return code
 	}
 
 	storePath := trust.Path(filepath.Dir(loaded.Path))

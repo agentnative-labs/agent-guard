@@ -1,0 +1,431 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/semiherdogan/agent-guard/internal/cli"
+	"github.com/semiherdogan/agent-guard/internal/harness"
+)
+
+const (
+	guardBin     = "agent-guard"
+	settingsFile = "settings.json"
+	otherHook    = `{"matcher":"Bash","hooks":[{"type":"command","command":"/usr/bin/other"}]}`
+)
+
+// claudeHost sandboxes HOME, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR inside a temp directory and stands in for the host.
+type claudeHost struct {
+	root     string
+	cfg      string
+	settings string
+	env      harness.Env
+}
+
+// newClaudeHost creates the Claude config directory, which makes Claude Code detected.
+func newClaudeHost(t *testing.T) *claudeHost {
+	t.Helper()
+	root := resolvedTempDir(t)
+	h := &claudeHost{root: root, cfg: filepath.Join(root, "claude")}
+	h.settings = filepath.Join(h.cfg, settingsFile)
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+	t.Setenv("CLAUDE_CONFIG_DIR", h.cfg)
+	if err := os.MkdirAll(h.cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	exe := filepath.Join(root, "bin", guardBin)
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	h.env = harness.DefaultEnv()
+	h.env.LookPath = func(name string) (string, error) {
+		if name == guardBin {
+			return exe, nil
+		}
+		return "", exec.ErrNotFound
+	}
+	h.env.Executable = func() (string, error) { return exe, nil }
+	h.env.Now = func() time.Time {
+		clock = clock.Add(time.Second)
+		return clock
+	}
+	h.env.ClaudeVersion = func() (string, error) { return "2.1.300 (Claude Code)", nil }
+	h.env.RunHook = func(string, []byte, string) harness.HookResult { return harness.HookResult{} }
+	cli.SetHarnessEnv(t, h.env)
+	return h
+}
+
+func (h *claudeHost) read(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(h.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (h *claudeHost) write(t *testing.T, content string) {
+	t.Helper()
+	if err := os.WriteFile(h.settings, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *claudeHost) exists() bool {
+	_, err := os.Stat(h.settings)
+	return err == nil
+}
+
+func (h *claudeHost) backups(t *testing.T) []string {
+	t.Helper()
+	m, err := filepath.Glob(h.settings + ".agent-guard-backup-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestDetect(t *testing.T) {
+	h := newClaudeHost(t)
+	code, out, _ := run("detect")
+	if code != cli.ExitOK || !strings.Contains(out, "claude: found") || !strings.Contains(out, "config directory") || !strings.Contains(out, h.settings) {
+		t.Errorf("exit %d out %q", code, out)
+	}
+
+	if err := os.Remove(h.cfg); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = run("detect")
+	if code != cli.ExitOK || !strings.Contains(out, "claude: not found") || !strings.Contains(out, h.settings) {
+		t.Errorf("exit %d out %q", code, out)
+	}
+}
+
+func TestHarnessFlagValidation(t *testing.T) {
+	newClaudeHost(t)
+	for _, command := range []string{"detect", "install", "uninstall", "doctor"} {
+		code, _, errOut := run(command, "--harness", "bogus")
+		if code != cli.ExitError || !strings.Contains(errOut, `"bogus"`) || !strings.Contains(errOut, "claude") {
+			t.Errorf("%s: exit %d stderr %q", command, code, errOut)
+		}
+	}
+	if code, _, _ := run("install", "--harness", "claude,", "--print"); code != cli.ExitError {
+		t.Errorf("an empty name must be rejected, exit %d", code)
+	}
+	if code, _, _ := run("install", "--harness", "claude", "--bogus"); code != cli.ExitError {
+		t.Errorf("unknown flag: exit %d", code)
+	}
+	if code, _, _ := run("install", "extra"); code != cli.ExitError {
+		t.Errorf("stray argument: exit %d", code)
+	}
+}
+
+func TestInstallPrint(t *testing.T) {
+	h := newClaudeHost(t)
+	if err := os.Remove(h.cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Not detected, not a terminal, still prints.
+	code, out, errOut := run("install", "--print", "--harness", "claude")
+	if code != cli.ExitOK || errOut != "" {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	var doc struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Matcher string
+				Hooks   []struct {
+					Type, Command, OnFailure string
+					Timeout                  int
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	g := doc.Hooks.PreToolUse
+	if len(g) != 1 || g[0].Matcher != "Bash" || len(g[0].Hooks) != 1 {
+		t.Fatalf("shape: %s", out)
+	}
+	e := g[0].Hooks[0]
+	if e.Type != "command" || e.Command != "agent-guard hook claude" || e.Timeout != 10 || e.OnFailure != "block" {
+		t.Errorf("entry %+v", e)
+	}
+	for _, path := range []string{h.cfg, filepath.Join(h.root, "xdg")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("--print created %s", path)
+		}
+	}
+}
+
+func TestInstallConfirmation(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		terminal bool
+		stdin    string
+		code     int
+		written  bool
+	}{
+		{"yes flag", []string{"--yes"}, false, "", cli.ExitOK, true},
+		{"terminal y", nil, true, "y\n", cli.ExitOK, true},
+		{"terminal YES", nil, true, "YES\n", cli.ExitOK, true},
+		{"terminal n", nil, true, "n\n", cli.ExitFailed, false},
+		{"terminal empty", nil, true, "\n", cli.ExitFailed, false},
+		{"terminal eof", nil, true, "", cli.ExitFailed, false},
+		{"terminal other", nil, true, "maybe\n", cli.ExitFailed, false},
+		{"not a terminal", nil, false, "y\n", cli.ExitError, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newClaudeHost(t)
+			h.write(t, `{"a":1}`)
+			cli.SetStdinIsTerminal(t, tt.terminal)
+			code, out, errOut := runIn(tt.stdin, append([]string{"install"}, tt.args...)...)
+			if code != tt.code {
+				t.Fatalf("exit %d, want %d\nstdout %q\nstderr %q", code, tt.code, out, errOut)
+			}
+			if got := strings.Contains(h.read(t), "PreToolUse"); got != tt.written {
+				t.Errorf("written %v, want %v", got, tt.written)
+			}
+			if !tt.written && len(h.backups(t)) != 0 {
+				t.Error("no backup without a change")
+			}
+			if tt.terminal && !strings.Contains(out, "Apply these changes? [y/N]") {
+				t.Errorf("prompt missing: %q", out)
+			}
+			if tt.name == "not a terminal" && (!strings.Contains(errOut, "--yes") || !strings.Contains(errOut, "--print")) {
+				t.Errorf("refusal must mention --yes and --print: %q", errOut)
+			}
+		})
+	}
+}
+
+func TestInstallYesOutput(t *testing.T) {
+	h := newClaudeHost(t)
+	h.write(t, `{"a":1}`)
+	code, out, errOut := run("install", "--yes")
+	if code != cli.ExitOK {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	b := h.backups(t)
+	if len(b) != 1 || !strings.Contains(out, "add hook") || !strings.Contains(out, "wrote "+h.settings) || !strings.Contains(out, "backup: "+b[0]) {
+		t.Errorf("out %q backups %v", out, b)
+	}
+	if !json.Valid([]byte(h.read(t))) {
+		t.Error("invalid JSON written")
+	}
+	if !strings.Contains(errOut, "created starter policy") {
+		t.Errorf("starter notice missing: %q", errOut)
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "xdg", "agent-guard", "policy.yaml")); err != nil {
+		t.Errorf("global policy not created: %v", err)
+	}
+}
+
+func (h *claudeHost) policyPath() string {
+	return filepath.Join(h.root, "xdg", "agent-guard", "policy.yaml")
+}
+
+func TestInstallInvalidPolicyWritesNothing(t *testing.T) {
+	h := newClaudeHost(t)
+	const original = `{"a":1}`
+	h.write(t, original)
+	if err := os.MkdirAll(filepath.Dir(h.policyPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.policyPath(), []byte("version: 1\nunknown: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := run("install", "--yes")
+	if code != cli.ExitError || !strings.Contains(errOut, "policy error") || strings.Contains(out, "wrote") {
+		t.Errorf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+	if h.read(t) != original || len(h.backups(t)) != 0 {
+		t.Errorf("settings must be untouched: %q", h.read(t))
+	}
+}
+
+func TestInstallAlreadyInstalledCreatesStarterPolicy(t *testing.T) {
+	h := newClaudeHost(t)
+	h.write(t, `{}`)
+	if code, _, _ := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatal("first install failed")
+	}
+	if err := os.Remove(h.policyPath()); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := run("install", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "already installed") || !strings.Contains(errOut, "created starter policy") {
+		t.Errorf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+	if _, err := os.Stat(h.policyPath()); err != nil {
+		t.Errorf("starter policy not created: %v", err)
+	}
+}
+
+func TestInstallPrintDoesNotLoadPolicy(t *testing.T) {
+	h := newClaudeHost(t)
+	if code, _, _ := run("install", "--print"); code != cli.ExitOK {
+		t.Fatal("print failed")
+	}
+	if _, err := os.Stat(h.policyPath()); !os.IsNotExist(err) {
+		t.Errorf("--print must not create the policy: %v", err)
+	}
+}
+
+func TestInstallRemovesMisplacedEntryAndSaysSo(t *testing.T) {
+	h := newClaudeHost(t)
+	h.write(t, `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"agent-guard hook claude"}]}]}}`)
+	code, out, errOut := run("install", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "remove misplaced or duplicate hook") || !strings.Contains(out, "add hook") {
+		t.Errorf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+}
+
+func TestInstallNewFile(t *testing.T) {
+	h := newClaudeHost(t)
+	code, out, _ := run("install", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "will be created") || !strings.Contains(out, "backup: none") || !h.exists() {
+		t.Errorf("exit %d out %q", code, out)
+	}
+}
+
+func TestInstallAlreadyInstalledDoesNotPrompt(t *testing.T) {
+	h := newClaudeHost(t)
+	h.write(t, `{}`)
+	if code, _, _ := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatal("first install failed")
+	}
+	before := h.read(t)
+	backups := len(h.backups(t))
+
+	cli.SetStdinIsTerminal(t, false)
+	code, out, _ := run("install")
+	if code != cli.ExitOK || !strings.Contains(out, "already installed") || !strings.Contains(out, "nothing to change") {
+		t.Errorf("exit %d out %q", code, out)
+	}
+	if h.read(t) != before || len(h.backups(t)) != backups {
+		t.Error("an idempotent install wrote something")
+	}
+}
+
+func TestInstallInvalidSettingsIsError(t *testing.T) {
+	h := newClaudeHost(t)
+	h.write(t, `{"a":1,}`)
+	code, _, errOut := run("install", "--yes")
+	if code != cli.ExitError || !strings.Contains(errOut, h.settings) || h.read(t) != `{"a":1,}` || len(h.backups(t)) != 0 {
+		t.Errorf("exit %d stderr %q", code, errOut)
+	}
+}
+
+func TestInstallUndetectedHarnessIsSkipped(t *testing.T) {
+	h := newClaudeHost(t)
+	if err := os.Remove(h.cfg); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := run("install", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "not found") || h.exists() {
+		t.Errorf("exit %d out %q", code, out)
+	}
+}
+
+func TestUninstall(t *testing.T) {
+	h := newClaudeHost(t)
+	original := `{"a":1}`
+	h.write(t, original)
+	if code, _, _ := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatal("install failed")
+	}
+
+	cli.SetStdinIsTerminal(t, false)
+	if code, _, errOut := run("uninstall"); code != cli.ExitError || !strings.Contains(errOut, "--yes") {
+		t.Errorf("exit %d stderr %q", code, errOut)
+	}
+	cli.SetStdinIsTerminal(t, true)
+	if code, _, _ := runIn("n\n", "uninstall"); code != cli.ExitFailed || !strings.Contains(h.read(t), "PreToolUse") {
+		t.Errorf("a declined uninstall must not write")
+	}
+
+	code, out, _ := run("uninstall", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "remove hook") {
+		t.Errorf("exit %d out %q", code, out)
+	}
+	if !json.Valid([]byte(h.read(t))) || strings.Contains(h.read(t), "hooks") {
+		t.Errorf("hooks must be pruned: %q", h.read(t))
+	}
+
+	code, out, _ = run("uninstall", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "not installed") {
+		t.Errorf("exit %d out %q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "xdg", "agent-guard", "policy.yaml")); err != nil {
+		t.Errorf("uninstall must keep the policy file: %v", err)
+	}
+}
+
+func TestDoctor(t *testing.T) {
+	h := newClaudeHost(t)
+	code, out, _ := run("doctor")
+	if code != cli.ExitFailed || !strings.Contains(out, "fail") || !strings.Contains(out, "agent-guard install") {
+		t.Errorf("missing settings: exit %d out %q", code, out)
+	}
+
+	if code, _, _ := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatal("install failed")
+	}
+	code, out, _ = run("doctor")
+	if code != cli.ExitOK || !strings.Contains(out, "0 fail") || !strings.Contains(out, "sample decision") {
+		t.Errorf("healthy: exit %d out %q", code, out)
+	}
+
+	h.env.ClaudeVersion = func() (string, error) { return "2.1.0 (Claude Code)", nil }
+	cli.SetHarnessEnv(t, h.env)
+	code, out, _ = run("doctor")
+	if code != cli.ExitOK || !strings.Contains(out, "warn") || !strings.Contains(out, "1 warn, 0 fail") {
+		t.Errorf("warnings are allowed: exit %d out %q", code, out)
+	}
+
+	h.env.RunHook = func(string, []byte, string) harness.HookResult { return harness.HookResult{TimedOut: true} }
+	cli.SetHarnessEnv(t, h.env)
+	if code, out, _ := run("doctor"); code != cli.ExitFailed || !strings.Contains(out, "1 fail") {
+		t.Errorf("failure: exit %d out %q", code, out)
+	}
+}
+
+func TestDoctorNothingDetected(t *testing.T) {
+	h := newClaudeHost(t)
+	if err := os.Remove(h.cfg); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := run("doctor")
+	if code != cli.ExitOK || !strings.Contains(out, "not found") || !strings.Contains(out, "no supported harness detected") {
+		t.Errorf("exit %d out %q", code, out)
+	}
+	if h.exists() {
+		t.Error("doctor must not write")
+	}
+}
+
+func TestInstallLeavesOtherHooksInCLI(t *testing.T) {
+	h := newClaudeHost(t)
+	h.write(t, `{"hooks":{"PreToolUse":[`+otherHook+`]}}`)
+	if code, _, errOut := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	if !strings.Contains(h.read(t), otherHook) {
+		t.Errorf("other hook lost: %s", h.read(t))
+	}
+}

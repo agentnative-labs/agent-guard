@@ -1,0 +1,118 @@
+// Package harness detects, wires and diagnoses the supported agent harnesses.
+package harness
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+)
+
+// Change says what installing or uninstalling does to one settings file.
+type Change int
+
+const (
+	ChangeNone Change = iota
+	ChangeAdd
+	ChangeUpdate
+	ChangeRemove
+)
+
+// Status is the outcome of one doctor check.
+type Status string
+
+const (
+	StatusOK   Status = "ok"
+	StatusWarn Status = "warn"
+	StatusFail Status = "fail"
+)
+
+const nameSeparator = ","
+
+// Detection reports whether a harness is present, by which signal, and where its settings live.
+type Detection struct {
+	Found        bool
+	Signal       string
+	SettingsPath string
+}
+
+// Plan is the computed change to one settings file; Apply performs it.
+type Plan struct {
+	Harness string
+	Path    string
+	// Target is the file that is written; it differs from Path when Path is a symbolic link.
+	Target string
+	Change Change
+	// Old and New are the updated entry before and after; Removed lists entries that are deleted.
+	Old     string
+	New     string
+	Removed []string
+	Created bool
+
+	content  []byte
+	original []byte
+	mode     os.FileMode
+}
+
+// Check is one line of doctor output.
+type Check struct {
+	Name   string
+	Status Status
+	Detail string
+}
+
+// Harness is one supported agent harness; later harnesses add one value to registry.
+type Harness struct {
+	Name          string
+	Detect        func(Env) Detection
+	Snippet       func(Env) (string, error)
+	PlanInstall   func(Env) (Plan, error)
+	PlanUninstall func(Env) (Plan, error)
+	Diagnose      func(Env) []Check
+}
+
+var registry = []Harness{claude}
+
+// All returns every supported harness.
+func All() []Harness {
+	return slices.Clone(registry)
+}
+
+// Names returns the supported harness names.
+func Names() []string {
+	names := make([]string, 0, len(registry))
+	for _, h := range registry {
+		names = append(names, h.Name)
+	}
+	return names
+}
+
+// Select returns the named harnesses, or all of them when names is empty.
+func Select(names []string) ([]Harness, error) {
+	if len(names) == 0 {
+		return All(), nil
+	}
+	var out []Harness
+	for _, name := range names {
+		i := slices.IndexFunc(registry, func(h Harness) bool { return h.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("unknown harness %q, supported: %s", name, strings.Join(Names(), nameSeparator+" "))
+		}
+		if !slices.ContainsFunc(out, func(h Harness) bool { return h.Name == name }) {
+			out = append(out, registry[i])
+		}
+	}
+	return out, nil
+}
+
+// ParseNames splits a --harness value into names.
+func ParseNames(value string) []string {
+	if value == "" {
+		return nil
+	}
+	parts := strings.Split(value, nameSeparator)
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}

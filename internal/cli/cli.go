@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-// Exit codes: check uses OK for allowed and Failed for denied; test uses them for all passed and any failed; trust uses Failed when the user declines.
+// Exit codes: check uses OK for allowed and Failed for denied; test uses them for all passed and any failed; trust, install and uninstall use Failed when the user declines; doctor uses it when a check fails.
 const (
 	ExitOK     = 0
 	ExitFailed = 1
@@ -21,9 +21,18 @@ const (
 	cmdTrust   = "trust"
 	cmdUntrust = "untrust"
 
+	cmdDetect    = "detect"
+	cmdInstall   = "install"
+	cmdUninstall = "uninstall"
+	cmdDoctor    = "doctor"
+
 	usage = `usage: agent-guard COMMAND [ARGS]
 
 commands:
+  detect [--harness h,...]                    list supported harnesses found on this machine
+  install [--harness h,...] [--yes] [--print] add the guard hook to each detected harness, or print the snippet
+  uninstall [--harness h,...] [--yes]         remove the guard hook from each detected harness
+  doctor [--harness h,...]                    check that each hook is wired and a sample decision works
   check --agent NAME [--cwd DIR] -- COMMAND   decide and explain a shell command
   test [FILE]                                 run a YAML table of policy test cases
   hook HARNESS                                harness entry point, reads the hook payload on stdin
@@ -42,6 +51,11 @@ var handlers = map[string]handler{
 	cmdInit:    runInit,
 	cmdTrust:   runTrust,
 	cmdUntrust: runUntrust,
+
+	cmdDetect:    runDetect,
+	cmdInstall:   runInstall,
+	cmdUninstall: runUninstall,
+	cmdDoctor:    runDoctor,
 }
 
 // Run executes the subcommand named by args[0] and returns the process exit code.
