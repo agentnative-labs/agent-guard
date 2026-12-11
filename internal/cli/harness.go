@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/semiherdogan/agent-guard/internal/harness"
 	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/semiherdogan/agent-guard/internal/ui"
 )
 
 const (
@@ -18,9 +22,21 @@ const (
 
 	applyPrompt = "Apply these changes? [y/N] "
 
+	statusFound    = "found"
+	statusNotFound = "not found"
+
+	statusWidth = len(harness.StatusWarn)
+
+	signAdd         = "+"
+	signRemove      = "-"
+	planIndent      = "  "
+	blockIndent     = "    "
+	jsonObjectStart = '{'
+
 	removeLabelUninstallFmt = "remove %s"
 	removeLabelInstallFmt   = "remove misplaced or duplicate %s"
 	noAgentLabel            = "none (the default role applies)"
+	notDetectedNoteFmt      = "note: %s was not detected on this machine; it is being set up at %s because it was named explicitly"
 )
 
 // newHarnessEnv is a variable so tests can replace the host.
@@ -84,16 +100,21 @@ func withAgent(selected []harness.Harness, agent string, stderr io.Writer) ([]ha
 }
 
 // detected keeps the selected harnesses that are present and says so for the others.
-func detected(selected []harness.Harness, env harness.Env, stdout io.Writer) []harness.Harness {
-	var found []harness.Harness
+// A harness named explicitly is always kept; undetected reports which of those were not found.
+func detected(selected []harness.Harness, explicit bool, env harness.Env, out *ui.Printer) (found []harness.Harness, undetected map[string]bool) {
+	undetected = map[string]bool{}
 	for _, h := range selected {
-		if h.Detect(env).Found {
+		switch {
+		case h.Detect(env).Found:
 			found = append(found, h)
-		} else {
-			printf(stdout, "%s: not found, skipped\n", h.Name)
+		case explicit:
+			found = append(found, h)
+			undetected[h.Name] = true
+		default:
+			out.Printf("%s\n", out.Muted(fmt.Sprintf("%s: not found, skipped", h.Name)))
 		}
 	}
-	return found
+	return found, undetected
 }
 
 func runDetect(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -102,14 +123,17 @@ func runDetect(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	env := newHarnessEnv()
+	out := newPrinter(stdout)
+	table := out.Table("")
 	for _, h := range selected {
 		det := h.Detect(env)
-		state := "not found"
+		status := ui.Cell{Text: statusNotFound, Style: out.Muted}
 		if det.Found {
-			state = "found"
+			status = ui.Cell{Text: statusFound, Style: out.Success}
 		}
-		printf(stdout, "%s: %s (%s), settings %s\n", h.Name, state, det.Signal, det.SettingsPath)
+		table.Row(ui.Cell{Text: h.Name, Style: out.Emph}, status, ui.Cell{Text: det.Signal}, ui.Cell{Text: escapeControl(det.SettingsPath)})
 	}
+	table.Flush()
 	return ExitOK
 }
 
@@ -163,9 +187,10 @@ func planUninstall(h harness.Harness, env harness.Env) (harness.Plan, error) {
 
 // applyChanges plans every detected harness, shows the plans, confirms once and writes.
 func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f harnessFlags, stdin io.Reader, stdout, stderr io.Writer, plan planner, noChange string) int {
-	found := detected(selected, env, stdout)
+	out := newPrinter(stdout)
+	found, undetected := detected(selected, len(f.names) > 0, env, out)
 	if len(found) == 0 {
-		printf(stdout, "no supported harness detected, nothing to do\n")
+		out.Printf("%s\n", out.Muted("no supported harness detected, nothing to do"))
 		return ExitOK
 	}
 	var plans []harness.Plan
@@ -183,12 +208,19 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 		return ExitError
 	}
 
-	for _, p := range plans {
-		describePlan(stdout, p, noChange)
+	for i, p := range plans {
+		if i > 0 {
+			out.Blank()
+		}
+		describePlan(out, p, noChange)
+		if cmd == cmdInstall && undetected[p.Harness] {
+			out.Printf("%s%s\n", planIndent, out.Warning(fmt.Sprintf(notDetectedNoteFmt, p.Harness, escapeControl(p.Path))))
+		}
 	}
 	changes := slices.DeleteFunc(slices.Clone(plans), func(p harness.Plan) bool { return p.Change == harness.ChangeNone })
 	if len(changes) == 0 {
-		printf(stdout, "nothing to change\n")
+		out.Blank()
+		out.Printf("%s\n", out.Muted("nothing to change"))
 		return ExitOK
 	}
 
@@ -197,11 +229,12 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 			printf(stderr, "%s: stdin is not a terminal; pass --%s to apply, or use install --%s to print the snippet\n", cmd, flagYes, flagPrint)
 			return ExitError
 		}
-		if code := askYes(cmd, stdin, stdout, stderr, applyPrompt, "not applied"); code != ExitOK {
+		if code := askYes(cmd, stdin, out, stderr, applyPrompt, "not applied"); code != ExitOK {
 			return code
 		}
 	}
 
+	out.Blank()
 	for _, p := range changes {
 		backup, err := p.Apply(env.Now())
 		if err != nil {
@@ -210,46 +243,48 @@ func applyChanges(cmd string, selected []harness.Harness, env harness.Env, f har
 		}
 		switch {
 		case p.DeletesFile:
-			printf(stdout, "removed %s\n", p.Path)
+			out.Printf("%s %s\n", out.Success("removed"), p.Path)
 		case p.SkipsBackup:
-			printf(stdout, "wrote %s\n", p.Path)
+			out.Printf("%s %s\n", out.Success("wrote"), p.Path)
 		case backup == "":
-			printf(stdout, "wrote %s\nbackup: none (new file)\n", p.Path)
+			out.Printf("%s %s\n%s\n", out.Success("wrote"), p.Path, out.Muted("backup: none (new file)"))
 		default:
-			printf(stdout, "wrote %s\nbackup: %s\n", p.Path, backup)
+			out.Printf("%s %s\n%s\n", out.Success("wrote"), p.Path, out.Muted("backup: "+backup))
 		}
 		if p.Note != "" {
-			printf(stdout, "%s: note: %s\n", p.Harness, p.Note)
+			out.Printf("%s\n", out.Warning(fmt.Sprintf("%s: note: %s", p.Harness, p.Note)))
 		}
 	}
 	return ExitOK
 }
 
-func describePlan(w io.Writer, p harness.Plan, noChange string) {
+func describePlan(out *ui.Printer, p harness.Plan, noChange string) {
+	head := out.Heading(p.Harness) + planIndent + escapeControl(p.Path)
 	if p.Target != p.Path {
-		printf(w, "%s: %s (symbolic link to %s)\n", p.Harness, p.Path, p.Target)
-	} else {
-		printf(w, "%s: %s\n", p.Harness, p.Path)
+		head += fmt.Sprintf(" (symbolic link to %s)", escapeControl(p.Target))
 	}
+	out.Printf("%s\n", head)
 	if p.UsesAgent {
 		agent := p.Agent
 		if agent == "" {
 			agent = noAgentLabel
 		}
-		printf(w, "  agent: %s\n", agent)
+		out.Printf("%sagent: %s\n", planIndent, escapeControl(agent))
 	}
 	switch p.Change {
 	case harness.ChangeNone:
-		printf(w, "  %s\n", noChange)
+		out.Printf("%s%s\n", planIndent, out.Muted(noChange))
 		return
 	case harness.ChangeAdd:
-		printf(w, "  add %s: %s\n", p.Item, p.New)
+		printEntry(out, "add "+p.Item, signAdd, p.New)
 	case harness.ChangeUpdate:
 		switch {
 		case p.Old != p.New:
-			printf(w, "  update %s:\n    old: %s\n    new: %s\n", p.Item, p.Old, p.New)
+			out.Printf("%supdate %s:\n", planIndent, p.Item)
+			printBlock(out, signRemove, p.Old)
+			printBlock(out, signAdd, p.New)
 		case len(p.Removed) == 0:
-			printf(w, "  update %s: %s\n", p.Item, p.New)
+			printEntry(out, "update "+p.Item, signAdd, p.New)
 		}
 	case harness.ChangeRemove:
 	}
@@ -258,32 +293,96 @@ func describePlan(w io.Writer, p harness.Plan, noChange string) {
 		removeLabel = fmt.Sprintf(removeLabelInstallFmt, p.Item)
 	}
 	for _, r := range p.Removed {
-		printf(w, "  %s: %s\n", removeLabel, r)
+		printEntry(out, removeLabel, signRemove, r)
 	}
 	if p.Created {
-		printf(w, "  the file does not exist and will be created\n")
+		out.Printf("%s%s\n", planIndent, out.Muted("the file does not exist and will be created"))
+	}
+}
+
+func signStyle(out *ui.Printer, sign string) ui.Style {
+	if sign == signRemove {
+		return out.Failure
+	}
+	return out.Success
+}
+
+// isJSONObject tells a settings entry from a plain description such as a file path.
+func isJSONObject(raw string) bool {
+	return strings.HasPrefix(raw, string(jsonObjectStart)) && json.Valid([]byte(raw))
+}
+
+// printEntry shows a JSON entry as a labelled block and anything else as one signed line.
+func printEntry(out *ui.Printer, label, sign, raw string) {
+	if !isJSONObject(raw) {
+		out.Printf("%s%s\n", planIndent, signStyle(out, sign)(sign+" "+label+": "+escapeControl(raw)))
+		return
+	}
+	out.Printf("%s%s:\n", planIndent, label)
+	printBlock(out, sign, raw)
+}
+
+// printBlock writes raw one signed line at a time, as indented JSON when it is JSON.
+func printBlock(out *ui.Printer, sign, raw string) {
+	text := raw
+	if isJSONObject(raw) {
+		var b bytes.Buffer
+		if err := json.Indent(&b, []byte(raw), "", jsonIndent); err == nil {
+			text = b.String()
+		}
+	}
+	style := signStyle(out, sign)
+	for line := range strings.Lines(text) {
+		out.Printf("%s%s\n", blockIndent, style(sign+" "+escapeControl(strings.TrimRight(line, "\r\n"))))
+	}
+}
+
+func statusStyle(out *ui.Printer, s harness.Status) ui.Style {
+	switch s {
+	case harness.StatusFail:
+		return out.Failure
+	case harness.StatusWarn:
+		return out.Warning
+	default:
+		return out.Success
 	}
 }
 
 func runDoctor(args []string, _ io.Reader, stdout, stderr io.Writer) int {
-	_, selected, ok := parseHarnessFlags(cmdDoctor, args, stderr, false, false)
+	f, selected, ok := parseHarnessFlags(cmdDoctor, args, stderr, false, false)
 	if !ok {
 		return ExitError
 	}
 	env := newHarnessEnv()
-	found := detected(selected, env, stdout)
+	out := newPrinter(stdout)
+	found, _ := detected(selected, len(f.names) > 0, env, out)
 	if len(found) == 0 {
-		printf(stdout, "no supported harness detected\n")
+		out.Printf("%s\n", out.Muted("no supported harness detected"))
 		return ExitOK
 	}
 	counts := map[harness.Status]int{}
-	for _, h := range found {
+	for i, h := range found {
+		if i > 0 {
+			out.Blank()
+		}
+		out.Printf("%s\n", out.Heading(h.Name))
+		table := out.Table(planIndent)
 		for _, c := range h.Diagnose(env) {
 			counts[c.Status]++
-			printf(stdout, "%-4s %s: %s: %s\n", c.Status, h.Name, c.Name, c.Detail)
+			table.Row(ui.Cell{Text: fmt.Sprintf("%-*s", statusWidth, c.Status), Style: statusStyle(out, c.Status)}, ui.Cell{Text: escapeControl(c.Name)}, ui.Cell{Text: escapeControl(c.Detail)})
 		}
+		table.Flush()
 	}
-	printf(stdout, "%d ok, %d warn, %d fail\n", counts[harness.StatusOK], counts[harness.StatusWarn], counts[harness.StatusFail])
+	summary := fmt.Sprintf("%d ok, %d warn, %d fail", counts[harness.StatusOK], counts[harness.StatusWarn], counts[harness.StatusFail])
+	worst := harness.StatusOK
+	switch {
+	case counts[harness.StatusFail] > 0:
+		worst = harness.StatusFail
+	case counts[harness.StatusWarn] > 0:
+		worst = harness.StatusWarn
+	}
+	out.Blank()
+	out.Printf("%s\n", statusStyle(out, worst)(summary))
 	if counts[harness.StatusFail] > 0 {
 		return ExitFailed
 	}

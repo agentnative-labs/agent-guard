@@ -1,0 +1,307 @@
+# agent-guard
+
+agent-guard is one policy and one decision engine for the shell commands that AI coding agents run. You write the rules once, map each agent (architect, explorer, implementer, and so on) to a role, and a thin adapter per harness asks agent-guard before every shell command.
+
+It is a guardrail against accidental writes, not a security sandbox. It does not stop a hostile process, and it does not cover file edit tools, network access or MCP tools. See [Limitations](#limitations).
+
+## How it works
+
+1. The harness calls `agent-guard hook ...` before each shell command and passes the command, the working directory and, when the harness has one, the agent name.
+2. agent-guard parses the command into a real shell syntax tree (pipes, lists, subshells, `bash -c` strings, and so on).
+3. Every simple command in the tree must be allowed by the agent's role. Constructs it cannot analyse safely are denied for restricted roles.
+4. A denial comes back with a reason the model can act on, so the agent can fix the command or hand the work to another agent.
+
+`agent-guard check` shows the same decision by hand. Example, with the global policy mapping `explorer` to `readonly`:
+
+```
+$ agent-guard check --agent explorer -- rm -rf build
+denied (agent explorer, role readonly)
+project: github.com/example/my-repo
+repo file: none
+denied: role readonly, command "rm -rf build": "rm" is not in this role's allowlist. For reads, use an allowlisted read command; for file changes, delegate to a writer agent.
+```
+
+`check` exits 0 when the command is allowed and 1 when it is denied.
+
+## Supported harnesses
+
+| Harness | Status | Agent identity |
+|---|---|---|
+| Claude Code | Hook in `settings.json` (`PreToolUse`, matcher `Bash`), installed by `agent-guard install` | Yes, per agent |
+| pi | TypeScript extension written by `agent-guard install` | Yes, per agent |
+| Codex CLI | Hook in `hooks.json`, installed by `agent-guard install` | Through `install --agent NAME`, unless the payload carries one. The name is baked into the global hooks file, so it is one role for every Codex session on the machine until `install` runs again with another `--agent` |
+| OpenCode | Export only: `agent-guard export opencode` prints native permission rules. Lossy, see [Limitations](#limitations) | No |
+| Anything else | Manual, see [Other harnesses](#other-harnesses-manual-setup) | Whatever your shim passes |
+
+Codex CLI has two caveats. It lets the command run when a hook fails or times out, so agent-guard cannot fail closed there. And it only runs a hook after you trust it with `/hooks` inside Codex.
+
+## Install
+
+Build from source with [mise](https://mise.jdx.dev):
+
+```
+mise install
+mise run build
+```
+
+The binary is `bin/agent-guard`. The installed hooks store the binary's absolute path unless `agent-guard` on your `PATH` is the binary you are running, so put the binary somewhere stable first (for example a directory on your `PATH`) and run `agent-guard install` from there.
+
+`mise run snapshot` builds archives for macOS and Linux (amd64 and arm64) into `dist/` without publishing anything.
+
+## Quick start
+
+1. See which harnesses agent-guard finds on this machine:
+
+   ```
+   agent-guard detect
+   ```
+
+2. Wire them up. `install` shows the plan, asks before writing, and backs up the files it changes:
+
+   ```
+   agent-guard install
+   ```
+
+3. Edit `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured). It is created on first use with commented examples; map your agents to roles there. See [Policy](#policy).
+
+4. Check that every hook is wired and a sample decision works:
+
+   ```
+   agent-guard doctor
+   ```
+
+5. See why a command is allowed or denied:
+
+   ```
+   agent-guard check --agent explorer -- git log
+   ```
+
+More options:
+
+- `agent-guard install --print` prints the snippet instead of writing it. Use it when another tool owns the harness config, for example dotfiles scripts that rewrite `~/.claude/settings.json`.
+- `--harness claude,pi,codex` limits `install`, `uninstall` and `doctor` to some harnesses. A harness named this way is processed even when `detect` does not find it (its path comes from `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` or the default), and `install` says so in the plan.
+- `agent-guard install --harness codex --agent NAME` sets the role identity for Codex, which does not tell agent-guard which agent is running. The name is written into the global Codex hooks file, so every Codex session on the machine uses that one role until you run `install` again with another `--agent`.
+- `agent-guard uninstall` removes the hooks. It keeps your policy file.
+
+## Policy
+
+The global policy lives at `~/.config/agent-guard/policy.yaml`. The built-in roles are:
+
+- `readonly`: a fixed allowlist of read commands (`ls`, `cat`, `grep`, `jq`, and others), with argument-aware rules for `git` (read-only subcommands), `sed` (print scripts only), `awk`, `xargs`, `sort`, `uniq`, `yq`, `fd`, `rg` and `file`.
+- `writer`: every command allowed.
+- `unrestricted`: every command allowed.
+
+A session with no agent identity, or an agent that is not mapped, uses `default_role`, which is `unrestricted` unless you change it.
+
+The starter file has every example commented out. Enabled, it looks like this:
+
+```yaml
+version: 1
+default_role: unrestricted
+
+# Commands denied for every agent and role; no other layer can lift them.
+deny_always:
+  - git push
+  - git commit
+  - git reset --hard
+
+# Extend the built-in roles or define new ones.
+roles:
+  readonly:
+    allow:
+      - make test
+    deny:
+      - cat .env
+
+# Map agent names (the harness's agent type) to roles.
+agents:
+  architect: readonly
+  explorer: readonly
+  reviewer: readonly
+  goldfish: readonly
+  implementer: writer
+
+# Personal per-project additions, keyed by the origin remote or the absolute project path.
+projects:
+  github.com/example/my-repo:
+    roles:
+      readonly:
+        allow:
+          - ./scripts/lint
+```
+
+`deny_always` is a floor that applies to every role, including `unrestricted`. It is checked first, it matches `git` with its global options skipped (`git -C x push` matches `git push`), it also checks the command run by `xargs`, and it can only be set in the built-in and global policies, never by a project.
+
+Allow and deny entries match on the parsed command as token prefixes: `git diff` matches `git diff --stat` but not `git difftool`. `*` means any command, and a role that allows `*` is unrestricted.
+
+Layers apply in this order, lowest to highest: the built-in policy, the global policy, the trusted repository file, and the matching `projects:` entry of the global policy. A higher layer wins over a lower one regardless of allow or deny; within one layer a matching deny wins over allow. A trusted repository file can therefore lift an allow or a deny that the global roles set, though never a `deny_always`.
+
+## Project rules
+
+A repository can carry its own rules.
+
+1. `agent-guard init` writes a starter `.agent-guard.yaml` at the project root (the git root of the current directory, or pass a directory).
+2. Edit it. It can extend existing roles with `allow` and `deny`, define new roles with `define_roles` (with `extends`), and map agents to roles with `agents`. It cannot set `deny_always` or `rules`.
+3. `agent-guard trust` shows the file and asks you to approve it. It is interactive only: run it yourself in a terminal. The file is ignored entirely until then, and any change to it needs trusting again. `agent-guard untrust` removes the approval. Approving the file means accepting that its rules can override your global roles (never `deny_always`), so read it before you trust it.
+
+The alternative for rules that are only yours is a `projects:` entry in the global policy (see the example above). It needs no trust step because you own that file. When a denial happens while an untrusted repository file exists, the message tells the model that the file was skipped.
+
+## Other harnesses (manual setup)
+
+For a harness that agent-guard does not support, you can wire it by hand with a small shim that calls `agent-guard hook generic` before each shell command.
+
+### The generic contract
+
+`agent-guard hook generic [--agent NAME]` reads one JSON object from stdin with these exact keys:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `command` | string, required | The shell command about to run. An empty or blank command is a failure (exit 2). |
+| `cwd` | string, optional | Working directory of the command. Defaults to the working directory of the `agent-guard` process. |
+| `agent` | string, optional | The agent name. When it is missing or empty, the `--agent NAME` flag is used instead. |
+
+Result:
+
+- Exit 0 with no output: allow.
+- Exit 2: block. The reason for the model is on stderr.
+- Any failure (invalid JSON, missing, empty or blank `command`, a key of the wrong type, a policy error) is also exit 2, with a message starting `agent-guard: guard failure, command blocked`. The hook fails closed.
+
+`generic` is only a hook name. It is not a harness for `install`, `uninstall`, `doctor`, `detect` or `--harness`.
+
+### What a shim must do
+
+1. Find the place where the harness lets code run before a shell tool call (a hook, plugin or extension).
+2. Pass the command, the working directory and, if the harness exposes one, the agent name.
+3. Block the call whenever the exit code is not 0, and show stderr to the model so it can react.
+4. Treat a missing `agent-guard` binary, a failure to build the payload and a timeout as a block.
+
+A harness without agent identity can pass a fixed role instead: `agent-guard hook generic --agent NAME`.
+
+### Minimal shim
+
+This POSIX shell script takes the command as exactly one argument and the agent from `GUARD_AGENT`. It blocks when the argument count is not one or the argument is empty or blank. It needs `jq` to build the JSON safely. Wrap the call in your harness's own timeout, and treat a timeout as a block.
+
+Pass the full shell command string exactly as the harness will run it, as one argument. Joining several arguments loses their quoting, so the text that is checked would differ from the text that runs.
+
+```sh
+#!/bin/sh
+# Usage: guard-shim.sh 'FULL SHELL COMMAND'  (exactly one argument). Optional: GUARD_AGENT.
+# Exit 0 means the harness may run the command; anything else means block it.
+
+block() {
+  printf '%s\n' "$1" >&2
+  exit 2
+}
+
+command -v agent-guard >/dev/null 2>&1 || block "agent-guard: binary not found, every shell command is blocked. Do not retry; tell the user."
+command -v jq >/dev/null 2>&1 || block "agent-guard: jq not found, command blocked. Do not retry; tell the user."
+
+[ "$#" -eq 1 ] || block "agent-guard: expected exactly one argument, the full shell command string; command blocked."
+shell_command=$1
+case $shell_command in
+  *[![:space:]]*) ;;
+  *) block "agent-guard: the command is empty, command blocked." ;;
+esac
+
+payload=$(jq -n --arg command "$shell_command" --arg cwd "$PWD" --arg agent "${GUARD_AGENT:-}" \
+  '{command: $command, cwd: $cwd, agent: $agent}') || block "agent-guard: could not build the payload, command blocked."
+
+printf '%s' "$payload" | agent-guard hook generic || exit 2
+```
+
+With `explorer` mapped to `readonly`, `GUARD_AGENT=explorer ./guard-shim.sh 'ls -la'` exits 0 silently, and `GUARD_AGENT=explorer ./guard-shim.sh 'rm -rf build'` exits 2 and prints the denial reason on stderr. The shim also exits 2 with a message for no argument, an empty or blank argument, two or more arguments (`./guard-shim.sh ls -la`), and a `PATH` without `agent-guard`. A command with single quotes, double quotes and a newline is checked as the exact text of the one argument: the two lines `echo 'a b' "c d"` and `ls` exit 0, and the same two lines with `rm x` as the second one exit 2 with the denial.
+
+`jq` replaces bytes that are not valid UTF-8, so the checked text would differ from what runs. Have the harness or the shim block such a command instead of checking it.
+
+### Prompt for your coding agent
+
+Give this to a coding agent to have it write the integration for your harness. Replace HARNESS_NAME first.
+
+```
+Goal: wire the coding harness HARNESS_NAME to agent-guard, so that every shell command the agent runs is first checked by `agent-guard hook generic`. agent-guard is already installed and on PATH.
+
+Contract of `agent-guard hook generic [--agent NAME]`:
+- Stdin: one JSON object with exactly these keys: "command" (string, required, the shell command about to run), "cwd" (string, optional, the working directory of the command), "agent" (string, optional, the name of the calling agent when the harness exposes one). Build the JSON with a real JSON encoder, never by string concatenation.
+- Exit 0 with no output: allow. The command may run.
+- Exit 2: block. The reason for the model is on stderr. Show that stderr to the model verbatim.
+- An empty or blank command is rejected with exit 2.
+- Any failure inside agent-guard is also exit 2.
+- If the harness has no agent identity, pass a fixed role with `--agent NAME`; ask me which name to use.
+
+Requirements:
+- Fail closed. Block the command when the exit code is anything other than 0, when the agent-guard binary cannot be found or started, and when the call times out. Also block when the shim cannot extract the command or cannot build the payload. When blocking because the binary is missing, say so in the message the model sees.
+- Pass the command as the exact single string the harness will execute, never a re-joined argument list.
+- Do not change the command in any way and do not auto-approve anything. The shim only allows or blocks; the harness's own permission prompts must keep working.
+- Only shell command tool calls are checked. Do not intercept other tools.
+
+Steps:
+1. Find and read the harness's own documentation for pre-tool hooks (hook, plugin or extension that runs before a shell tool call, and how it blocks the call and returns a message). Quote the documentation page you used.
+2. If the harness has no such mechanism, stop and tell me. The only option then is native permission rules; `agent-guard export opencode` shows what such an export looks like.
+3. Show me the files you plan to write and their contents, and wait for my approval before writing anything.
+4. Write the integration.
+5. Verify with `agent-guard check`: first confirm the policy outcome for a command that must be allowed (for example `agent-guard check --agent NAME -- ls`, expected exit 0) and one that must be denied (for example `agent-guard check --agent NAME -- rm -rf /tmp/agent-guard-test`, expected exit 1, using an agent mapped to the readonly role). Then run both commands through the harness and show that the first runs and the second is blocked with the reason visible.
+```
+
+For a harness without any pre-tool hook, the only option is the harness's native permission rules. `agent-guard export opencode` prints per-agent native rules in OpenCode's shape, as an example of what such an export looks like (it is lossy, see [Limitations](#limitations)).
+
+## Commands
+
+```
+detect [--harness h,...]                    list supported harnesses found on this machine
+install [--harness h,...] [--agent NAME] [--yes] [--print]
+                                            add the guard hook to each detected harness, or print the snippet;
+                                            a harness named with --harness is set up even when not detected;
+                                            --agent sets the role for harnesses without agent identity (codex)
+uninstall [--harness h,...] [--yes]         remove the guard hook from each detected harness;
+                                            a harness named with --harness is processed even when not detected
+doctor [--harness h,...]                    check that each hook is wired and a sample decision works;
+                                            a harness named with --harness is checked even when not detected
+check --agent NAME [--cwd DIR] -- COMMAND   decide and explain a shell command
+test [FILE]                                 run a YAML table of policy test cases
+hook HARNESS [--agent NAME]                 harness entry point, reads the hook payload on stdin;
+                                            --agent is the identity when the payload carries none;
+                                            HARNESS is claude, codex, pi, or generic (the neutral JSON contract
+                                            for a hand-written shim: command, cwd, agent)
+export HARNESS [--cwd DIR]                  write native per-agent permission rules as JSON to stdout
+                                            (supported: opencode); lossy, what patterns cannot express is denied
+version                                     print the version (also --version)
+init [DIR]                                  write a starter .agent-guard.yaml at the project root (default .)
+trust [DIR]                                 review and approve the project's .agent-guard.yaml (default .)
+untrust [DIR]                               remove the approvals of the project's .agent-guard.yaml (default .)
+```
+
+## Limitations
+
+- It is not a sandbox. It guards shell commands that an agent sends through the hook; it does not cover file edit tools, network or MCP tools, and a determined process can get around it.
+- An agent with a `writer` or `unrestricted` role can edit the policy file, or a repository file, itself.
+- The OpenCode export is lossy: it never allows more than the engine does, but restricted roles lose some commands that patterns cannot express, and unrestricted roles get only the literal `deny_always` patterns as a best-effort floor that quoting or wrappers can get around.
+- Codex CLI runs the command when its hook fails or times out, so there agent-guard fails open. Codex also only runs a hook after you trust it with `/hooks`.
+- Not yet verified against the real tools: the Codex hook payload shape and the effect of exit 2 in a real session, whether OpenCode matches whole command strings or each command of a pipeline, and the pi extension inside a real pi session.
+- Gemini CLI is not implemented.
+- Repository policy has no monorepo subdirectory scoping.
+
+## Development
+
+```
+mise run build      # build bin/agent-guard
+mise run test       # go test ./...
+mise run lint       # golangci-lint run
+mise run fmt        # golangci-lint fmt
+mise run snapshot   # build all release targets into dist/ without publishing
+```
+
+The engine's case table is `internal/engine/testdata/readonly_cases.yaml` (command, agent, expected decision), run against `internal/engine/testdata/readonly_policy.yaml` by `internal/engine/cases_test.go`. `agent-guard test [FILE]` runs your own case file against your own policy; without a FILE it reads `policy-tests.yaml` next to the global policy file:
+
+```yaml
+cases:
+  - command: ls
+    agent: explorer
+    expect: allow
+  - command: rm x
+    agent: explorer
+    expect: deny
+```
+
+Each case may also set `cwd`. The command prints a summary such as `2 cases, 2 passed, 0 failed`, and exits 1 when any case fails.
+
+For the full design (decision rules, adapters, project layering, failure handling), see [DESIGN.md](DESIGN.md).

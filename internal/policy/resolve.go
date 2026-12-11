@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	ProjectFileName    = ".agent-guard.yaml"
+	ProjectFileName = ".agent-guard.yaml"
 	// MaxProjectFileSize bounds what the hook reads from a repository on every call.
 	MaxProjectFileSize = 1 << 20
 )

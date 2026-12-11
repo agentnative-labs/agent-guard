@@ -25,6 +25,8 @@ const (
 	HarnessClaude = "claude"
 	HarnessCodex  = "codex"
 	HarnessPi     = "pi"
+	// HarnessGeneric is a hook name only: the documented stdin contract for harnesses agent-guard does not support.
+	HarnessGeneric = "generic"
 )
 
 // AgentFlag names the agent identity used when the payload carries none.
@@ -48,6 +50,8 @@ var adapters = map[string]parser{
 	HarnessClaude: parseClaude,
 	HarnessCodex:  parseCodex,
 	HarnessPi:     parsePi,
+	// The pi extension and hand-written shims share one neutral payload.
+	HarnessGeneric: parseGeneric,
 }
 
 // Run executes `hook HARNESS [--agent NAME]`; every failure path blocks.

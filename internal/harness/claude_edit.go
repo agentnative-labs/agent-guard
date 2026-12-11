@@ -151,16 +151,34 @@ func (fl field) matches(entry gjson.Result) bool {
 	}
 }
 
+// marshalRaw encodes value without HTML escaping: sjson would write > and & as > and &, which is unreadable in a hand-kept file.
+func marshalRaw(value any) ([]byte, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(out.Bytes(), fileEnd), nil
+}
+
+// setValue sets path to value in data, keeping a []byte value as raw JSON.
+func setValue(data []byte, path string, value any) ([]byte, error) {
+	raw, ok := value.([]byte)
+	if !ok {
+		var err error
+		if raw, err = marshalRaw(value); err != nil {
+			return nil, err
+		}
+	}
+	return sjson.SetRawBytes(data, path, raw)
+}
+
 func buildObject(fields ...field) ([]byte, error) {
 	b := []byte(emptyObject)
 	var err error
 	for _, f := range fields {
-		if raw, ok := f.value.([]byte); ok {
-			b, err = sjson.SetRawBytes(b, f.key, raw)
-		} else {
-			b, err = sjson.SetBytes(b, f.key, f.value)
-		}
-		if err != nil {
+		if b, err = setValue(b, f.key, f.value); err != nil {
 			return nil, err
 		}
 	}
@@ -516,7 +534,7 @@ func (f hookFile) installEdit(plan *Plan, file settingsFile, env Env) ([]byte, e
 		keptNew = kept.Raw.Raw
 		if !f.entryMatches(kept.Raw, command) {
 			for _, s := range append([]field{{keyCommand, command}}, f.fields...) {
-				if data, err = sjson.SetBytes(data, kept.Path+pathDot+s.key, s.value); err != nil {
+				if data, err = setValue(data, kept.Path+pathDot+s.key, s.value); err != nil {
 					return nil, err
 				}
 			}

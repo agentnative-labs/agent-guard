@@ -58,7 +58,6 @@ type wrapperCase struct {
 	bare bool
 }
 
-
 // wrapperCases name a directory under the host root.
 var wrapperCases = []wrapperCase{
 	{"bare", "bin", true},

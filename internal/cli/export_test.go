@@ -15,6 +15,14 @@ func SetHarnessEnv(t *testing.T, env harness.Env) {
 	t.Cleanup(func() { newHarnessEnv = orig })
 }
 
+// SetColor forces the color decision of every writer for the duration of the test.
+func SetColor(t *testing.T, enabled bool) {
+	t.Helper()
+	orig := colorEnabled
+	colorEnabled = func(io.Writer) bool { return enabled }
+	t.Cleanup(func() { colorEnabled = orig })
+}
+
 // SetStdinIsTerminal replaces the terminal check for the duration of the test.
 func SetStdinIsTerminal(t *testing.T, isTerminal bool) {
 	t.Helper()

@@ -162,7 +162,7 @@ func TestTrustAnswers(t *testing.T) {
 		if code != tt.code {
 			t.Errorf("%q: exit %d out %q stderr %q", tt.answer, code, out, errOut)
 		}
-		for _, want := range []string{"project: " + demoKey, "file: " + filepath.Join(root, repoFileName), "sha256: ", toolRepoFile, "Trust this file? [y/N] "} {
+		for _, want := range []string{"project: " + demoKey, "file:    " + filepath.Join(root, repoFileName), "sha256:  ", "1 | version: 1\n2 | roles:\n3 |   readonly:\n4 |     allow: [\"./tool\"]\n", "\n\nTrust this file? [y/N] "} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q: output %q lacks %q", tt.answer, out, want)
 			}
@@ -236,8 +236,34 @@ func TestTrustShowsNormalFileUnchanged(t *testing.T) {
 	const content = "version: 1\n# a comment, with \"quotes\" and\ttabs\nroles:\n  readonly:\n    allow: [\"./tool --flag=x\"]\n"
 	root := demoProject(t, content)
 	_, out, _ := runIn("n\n", "trust", root)
-	if !strings.Contains(out, "\n\n"+content+"\n") {
-		t.Errorf("output %q", out)
+	rule := strings.Repeat("-", 40) + "\n"
+	want := "\n\n" + rule +
+		"1 | version: 1\n" +
+		"2 | # a comment, with \"quotes\" and\ttabs\n" +
+		"3 | roles:\n" +
+		"4 |   readonly:\n" +
+		"5 |     allow: [\"./tool --flag=x\"]\n" +
+		rule + "\nTrust this file? [y/N] "
+	if !strings.Contains(out, want) {
+		t.Errorf("output %q lacks %q", out, want)
+	}
+}
+
+func TestTrustColorStylesOnlyGutterAndRules(t *testing.T) {
+	setup(t, policyYAML)
+	cli.SetStdinIsTerminal(t, true)
+	root := demoProject(t, toolRepoFile)
+	cli.SetColor(t, false)
+	_, plain, _ := runIn("n\n", "trust", root)
+	cli.SetColor(t, true)
+	_, colored, _ := runIn("n\n", "trust", root)
+	if colored == plain || stripSGR(colored) != plain {
+		t.Errorf("colored %q, plain %q", colored, plain)
+	}
+	for _, line := range strings.Split(toolRepoFile, "\n") {
+		if line != "" && !strings.Contains(colored, " "+line+"\n") {
+			t.Errorf("content line %q must be unstyled in %q", line, colored)
+		}
 	}
 }
 
@@ -263,6 +289,26 @@ func TestUntrust(t *testing.T) {
 	}
 	if code, _, errOut := run("untrust", root); code != cli.ExitError || errOut == "" {
 		t.Errorf("corrupt store: exit %d stderr %q", code, errOut)
+	}
+}
+
+func TestCheckAndUntrustShowProjectKeyEscaped(t *testing.T) {
+	setup(t, policyYAML)
+	const escape, override = rune(0x1B), rune(0x202E)
+	root := demoProject(t, "")
+	origin := "[remote \"origin\"]\n\turl = git@example.com:team/a" + string(escape) + "b" + string(override) + "c/demo.git\n"
+	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte(origin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const want = `a\` + `u001Bb\` + `u202Ec`
+	for _, args := range [][]string{
+		{"check", "--cwd", root, "--", "ls"},
+		{"untrust", root},
+	} {
+		_, out, _ := run(args...)
+		if strings.ContainsAny(out, string([]rune{escape, override})) || !strings.Contains(out, want) {
+			t.Errorf("%s: output %q lacks %q", args[0], out, want)
+		}
 	}
 }
 

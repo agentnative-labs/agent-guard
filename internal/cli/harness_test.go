@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -98,10 +99,19 @@ func (h *claudeHost) backups(t *testing.T) []string {
 	return m
 }
 
+// hasRow reports whether some line of out starts with the given cells separated by runs of spaces.
+func hasRow(out string, cells ...string) bool {
+	quoted := make([]string, len(cells))
+	for i, c := range cells {
+		quoted[i] = regexp.QuoteMeta(c)
+	}
+	return regexp.MustCompile(`(?m)^ *` + strings.Join(quoted, ` +`) + `( |$)`).MatchString(out)
+}
+
 func TestDetect(t *testing.T) {
 	h := newClaudeHost(t)
 	code, out, _ := run("detect")
-	if code != cli.ExitOK || !strings.Contains(out, "claude: found") || !strings.Contains(out, "config directory") || !strings.Contains(out, h.settings) {
+	if code != cli.ExitOK || !hasRow(out, "claude", "found", "config directory exists", h.settings) {
 		t.Errorf("exit %d out %q", code, out)
 	}
 
@@ -109,8 +119,23 @@ func TestDetect(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ = run("detect")
-	if code != cli.ExitOK || !strings.Contains(out, "claude: not found") || !strings.Contains(out, h.settings) {
+	if code != cli.ExitOK || !hasRow(out, "claude", "not found", "none", h.settings) {
 		t.Errorf("exit %d out %q", code, out)
+	}
+}
+
+func TestDetectAlignsColumns(t *testing.T) {
+	newClaudeHost(t)
+	_, out, _ := run("detect")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want one row per harness: %q", out)
+	}
+	col := strings.Index(lines[0], "found")
+	for _, l := range lines {
+		if !strings.HasPrefix(l[col:], "found") && !strings.HasPrefix(l[col:], "not found") {
+			t.Errorf("status column is not aligned: %q", out)
+		}
 	}
 }
 
@@ -170,6 +195,109 @@ func TestInstallPrint(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("--print created %s", path)
 		}
+	}
+}
+
+const (
+	htmlRedirect = ">&2"
+	htmlEscapes  = `\` + `u003e`
+	ampEscape    = `\` + `u0026`
+)
+
+func assertNoHTMLEscapes(t *testing.T, label, text string) {
+	t.Helper()
+	if !strings.Contains(text, htmlRedirect) || strings.Contains(text, htmlEscapes) || strings.Contains(text, ampEscape) {
+		t.Errorf("%s must hold %q literally and no HTML escapes:\n%s", label, htmlRedirect, text)
+	}
+}
+
+func TestInstallPrintKeepsShellCharactersLiteral(t *testing.T) {
+	newClaudeHost(t)
+	for _, name := range []string{"claude", "codex"} {
+		code, out, errOut := run("install", "--print", "--harness", name)
+		if code != cli.ExitOK || errOut != "" {
+			t.Fatalf("%s: exit %d stderr %q", name, code, errOut)
+		}
+		assertNoHTMLEscapes(t, name+" --print", out)
+		if !json.Valid([]byte(out)) {
+			t.Errorf("%s: invalid JSON %s", name, out)
+		}
+	}
+}
+
+func TestInstallWritesShellCharactersLiteral(t *testing.T) {
+	h := newClaudeHost(t)
+	original := "{\"a\": 1}\n"
+	h.write(t, original)
+	cli.SetStdinIsTerminal(t, true)
+	_, out, _ := runIn("n\n", "install")
+	assertNoHTMLEscapes(t, "install plan", out)
+
+	_, printed, _ := run("install", "--print", "--harness", "claude")
+	var want struct {
+		Hooks struct {
+			PreToolUse []struct{ Hooks []struct{ Command string } }
+		}
+	}
+	if err := json.Unmarshal([]byte(printed), &want); err != nil {
+		t.Fatal(err)
+	}
+	wantCommand := want.Hooks.PreToolUse[0].Hooks[0].Command
+
+	if code, _, errOut := run("install", "--yes"); code != cli.ExitOK {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	written := h.read(t)
+	assertNoHTMLEscapes(t, "settings file", written)
+	if got := gjsonCommand(t, []byte(written)); got != wantCommand || !strings.Contains(got, htmlRedirect) {
+		t.Errorf("decoded command %q, want %q", got, wantCommand)
+	}
+	if !json.Valid([]byte(written)) {
+		t.Errorf("invalid JSON: %s", written)
+	}
+
+	if code, _, _ := run("uninstall", "--yes"); code != cli.ExitOK {
+		t.Fatal("uninstall failed")
+	}
+	if got := h.read(t); got != original {
+		t.Errorf("round trip: got %q, want %q", got, original)
+	}
+}
+
+func TestInstallRecognizesEscapedEntryAsInstalled(t *testing.T) {
+	h := newClaudeHost(t)
+	_, printed, _ := run("install", "--print", "--harness", "claude")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(printed), &doc); err != nil {
+		t.Fatal(err)
+	}
+	escaped, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(escaped), htmlEscapes) {
+		t.Fatalf("fixture must hold escaped form: %s", escaped)
+	}
+	h.write(t, string(escaped))
+	code, out, _ := run("install", "--yes")
+	if code != cli.ExitOK || !strings.Contains(out, "already installed") || h.read(t) != string(escaped) {
+		t.Errorf("exit %d out %q", code, out)
+	}
+}
+
+func TestUninstallPlanShowsControlCharactersEscaped(t *testing.T) {
+	h := newClaudeHost(t)
+	const override = rune(0x202E)
+	command := "[ -x '/opt/agent-guard' ] || { printf '%s\\n' 'gone" + string(override) + "' >&2; exit 2; }; exec '/opt/agent-guard' hook claude"
+	entry, err := json.Marshal(map[string]any{"type": "command", "command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.write(t, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[`+string(entry)+`]}]}}`)
+	cli.SetStdinIsTerminal(t, false)
+	_, out, _ := run("uninstall")
+	if !strings.Contains(out, "remove hook") || strings.ContainsRune(out, override) || !strings.Contains(out, `gone\`+`u202E`) {
+		t.Errorf("output %q", out)
 	}
 }
 
@@ -443,13 +571,13 @@ func (h *claudeHost) detectAll(t *testing.T) {
 func TestDetectListsAllHarnesses(t *testing.T) {
 	h := newClaudeHost(t)
 	code, out, _ := run("detect")
-	for _, want := range []string{"claude: found", "codex: not found", "pi: not found", h.codexFile(), h.piFile()} {
-		if code != cli.ExitOK || !strings.Contains(out, want) {
-			t.Errorf("exit %d out %q lacks %q", code, out, want)
+	for _, row := range [][]string{{"claude", "found"}, {"codex", "not found"}, {"pi", "not found"}, {"codex", "not found", "none", h.codexFile()}, {"pi", "not found", "none", h.piFile()}} {
+		if code != cli.ExitOK || !hasRow(out, row...) {
+			t.Errorf("exit %d out %q lacks row %q", code, out, row)
 		}
 	}
 	h.detectAll(t)
-	if _, out, _ := run("detect", "--harness", "codex,pi"); !strings.Contains(out, "codex: found") || !strings.Contains(out, "pi: found") || strings.Contains(out, "claude") {
+	if _, out, _ := run("detect", "--harness", "codex,pi"); !hasRow(out, "codex", "found") || !hasRow(out, "pi", "found") || strings.Contains(out, "claude") {
 		t.Errorf("out %q", out)
 	}
 }
@@ -557,10 +685,24 @@ func TestDoctorAllHarnesses(t *testing.T) {
 		t.Fatalf("install: %q", errOut)
 	}
 	code, out, _ := run("doctor")
-	for _, want := range []string{"codex: hook trust", "codex: hook failure", "pi: extension loaded", "pi: sample decision", "codex: sample decision", "0 fail"} {
-		if code != cli.ExitOK || !strings.Contains(out, want) {
-			t.Errorf("exit %d out %q lacks %q", code, out, want)
+	sections := strings.Split(strings.TrimSpace(out), "\n\n")
+	if code != cli.ExitOK || len(sections) != 4 {
+		t.Fatalf("exit %d, want three harness sections and a summary: %q", code, out)
+	}
+	for i, want := range []struct{ heading, row string }{
+		{"claude", "sample decision"}, {"codex", "hook trust"}, {"pi", "extension loaded"},
+	} {
+		if !strings.HasPrefix(sections[i], want.heading+"\n") || !strings.Contains(sections[i], want.row) {
+			t.Errorf("section %d %q lacks heading %q or row %q", i, sections[i], want.heading, want.row)
 		}
+	}
+	for _, row := range [][]string{{"warn", "hook failure"}, {"warn", "hook trust"}, {"ok", "sample decision"}} {
+		if !hasRow(sections[1], row...) {
+			t.Errorf("codex section %q lacks row %q", sections[1], row)
+		}
+	}
+	if !hasRow(sections[2], "warn", "extension loaded") || !hasRow(sections[2], "ok", "sample decision") || sections[3] != "17 ok, 3 warn, 0 fail" {
+		t.Errorf("pi section %q, summary %q", sections[2], sections[3])
 	}
 }
 

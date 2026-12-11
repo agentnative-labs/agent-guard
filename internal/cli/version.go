@@ -7,6 +7,7 @@ import (
 )
 
 func runVersion(_ []string, _ io.Reader, stdout, _ io.Writer) int {
-	printf(stdout, "agent-guard %s\n", version.Version)
+	p := newPrinter(stdout)
+	p.Printf("%s %s\n", p.Emph(programName), version.Version)
 	return ExitOK
 }

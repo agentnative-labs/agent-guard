@@ -8,6 +8,8 @@ import (
 	"github.com/semiherdogan/agent-guard/internal/hook"
 )
 
+const emptyCommandMsg = "invalid hook payload: command was empty, the shim probably failed to extract it"
+
 func piPayload(t *testing.T, body map[string]any) string {
 	t.Helper()
 	data, err := json.Marshal(body)
@@ -44,6 +46,45 @@ func TestPiDecisions(t *testing.T) {
 		if tt.want == hook.ExitAllow && errOut != "" {
 			t.Errorf("%s: allow must be silent: %q", tt.name, errOut)
 		}
+	}
+}
+
+func TestGenericContract(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		args    []string
+		want    int
+		stderr  string
+	}{
+		{"allow", `{"command":"ls","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitAllow, ""},
+		{"deny with reason", `{"command":"rm -rf x","cwd":"/tmp","agent":"explorer"}`, nil, hook.ExitBlock, "agent-guard: blocked for agent explorer (role readonly)\n"},
+		{"agent from payload wins over --agent", `{"command":"rm x","agent":"someone"}`, []string{agentFlag, "explorer"}, hook.ExitAllow, ""},
+		{"--agent fallback", `{"command":"rm x"}`, []string{agentFlag, "explorer"}, hook.ExitBlock, "for agent explorer"},
+		{"missing command", `{"cwd":"/tmp"}`, nil, hook.ExitBlock, guardFailure + "invalid hook payload: command is required"},
+		{"invalid JSON", `not json`, nil, hook.ExitBlock, guardFailure + "invalid hook payload: "},
+		{"non-string cwd", `{"command":"ls","cwd":2}`, nil, hook.ExitBlock, guardFailure},
+		{"empty command", `{"command":""}`, nil, hook.ExitBlock, guardFailure + emptyCommandMsg},
+		{"blank command", `{"command":"   "}`, nil, hook.ExitBlock, guardFailure + emptyCommandMsg},
+		{"blank command with agent", `{"command":" \t\n","agent":"explorer"}`, nil, hook.ExitBlock, guardFailure + emptyCommandMsg},
+	}
+	for _, tt := range tests {
+		setup(t, mappedPolicy)
+		code, out, errOut := runHook(tt.payload, append([]string{hook.HarnessGeneric}, tt.args...)...)
+		if code != tt.want || out != "" || !strings.Contains(errOut, tt.stderr) {
+			t.Errorf("%s: exit %d stdout %q stderr %q, want exit %d", tt.name, code, out, errOut, tt.want)
+		}
+		if tt.want == hook.ExitAllow && errOut != "" {
+			t.Errorf("%s: allow must be silent: %q", tt.name, errOut)
+		}
+	}
+}
+
+func TestUnknownHookNameListsGeneric(t *testing.T) {
+	setup(t, mappedPolicy)
+	code, _, errOut := runHook("{}", "nope")
+	if code != hook.ExitBlock || !strings.Contains(errOut, "supported: claude, codex, generic, pi") {
+		t.Errorf("exit %d stderr %q", code, errOut)
 	}
 }
 

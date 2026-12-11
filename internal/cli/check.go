@@ -9,6 +9,7 @@ import (
 
 	"github.com/semiherdogan/agent-guard/internal/engine"
 	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/semiherdogan/agent-guard/internal/ui"
 )
 
 func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -43,30 +44,31 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	noticeStarterCreated(stderr, resolved.Path, resolved.Created)
 
 	d := engine.Decide(resolved.Policy, *agent, dir, command)
-	printDecision(stdout, d, resolved)
+	printDecision(newPrinter(stdout), d, resolved)
 	if d.Verdict == engine.VerdictAllowed {
 		return ExitOK
 	}
 	return ExitFailed
 }
 
-func printDecision(w io.Writer, d engine.Decision, r policy.Resolved) {
-	printf(w, "%s (agent %s, role %s)\n", d.Verdict, d.AgentName(), d.Role)
-	printf(w, "project: %s\n", r.Project.Key)
-	printf(w, "repo file: %s\n", describeRepoFile(r.Repo))
+func printDecision(p *ui.Printer, d engine.Decision, r policy.Resolved) {
+	p.Printf("%s\n", verdictStyled(p, d.Verdict, fmt.Sprintf("%s (agent %s, role %s)", d.Verdict, d.AgentName(), d.Role)))
+	p.Printf("project: %s\n", escapeControl(r.Project.Key))
+	p.Printf("repo file: %s\n", describeRepoFile(r.Repo))
 	for _, x := range d.Explanations {
-		printf(w, "%s\n", x.Line(d.Role))
+		p.Printf("%s\n", verdictStyled(p, x.Verdict, x.Line(d.Role)))
 	}
 }
 
 func describeRepoFile(r policy.RepoFile) string {
+	path := escapeControl(r.Path)
 	switch r.Status {
 	case policy.RepoTrusted:
-		return fmt.Sprintf("%s, %s", r.Status, r.Path)
+		return fmt.Sprintf("%s, %s", r.Status, path)
 	case policy.RepoUntrusted:
-		return fmt.Sprintf("%s, %s is ignored; run agent-guard trust to apply it", r.Status, r.Path)
+		return fmt.Sprintf("%s, %s is ignored; run agent-guard trust to apply it", r.Status, path)
 	case policy.RepoUnusable:
-		return fmt.Sprintf("%s, %s %s, so it is ignored", r.Status, r.Path, r.Reason)
+		return fmt.Sprintf("%s, %s %s, so it is ignored", r.Status, path, escapeControl(r.Reason))
 	default:
 		return r.Status.String()
 	}

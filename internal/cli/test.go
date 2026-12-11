@@ -18,6 +18,7 @@ import (
 const (
 	expectAllow     = "allow"
 	expectDeny      = "deny"
+	failLabel       = "FAIL"
 	casesFileName   = "policy-tests.yaml"
 	maxArgsForTests = 1
 )
@@ -69,6 +70,7 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	// Cases without cwd get no project, so results do not depend on where test runs.
 	byCwd := map[string]*policy.Policy{"": loaded.Policy}
 	failed := 0
+	out := newPrinter(stdout)
 	for _, c := range cases {
 		p, ok := byCwd[c.Cwd]
 		if !ok {
@@ -85,12 +87,18 @@ func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 			continue
 		}
 		failed++
-		printf(stdout, "FAIL command %q agent %q: expected %s, got %s\n", c.Command, c.Agent, c.Expect, verdictName(d.Verdict))
+		out.Printf("%s command %q agent %q: expected %s, got %s\n", out.Failure(failLabel), c.Command, c.Agent, c.Expect, verdictName(d.Verdict))
 		for _, x := range d.Explanations {
-			printf(stdout, "  %s\n", x.Line(d.Role))
+			out.Printf("  %s\n", verdictStyled(out, x.Verdict, x.Line(d.Role)))
 		}
 	}
-	printf(stdout, "%d cases, %d passed, %d failed\n", len(cases), len(cases)-failed, failed)
+	failedText := fmt.Sprintf("%d failed", failed)
+	if failed > 0 {
+		failedText = out.Failure(failedText)
+	} else {
+		failedText = out.Muted(failedText)
+	}
+	out.Printf("%d cases, %s, %s\n", len(cases), out.Success(fmt.Sprintf("%d passed", len(cases)-failed)), failedText)
 	if failed > 0 {
 		return ExitFailed
 	}

@@ -20,7 +20,7 @@ const (
 	localDirName      = ".local"
 	binDirName        = "bin"
 
-	claudeDisplay     = "Claude Code"
+	claudeDisplay = "Claude Code"
 
 	guardBinary    = "agent-guard"
 	hookSubcommand = "hook"

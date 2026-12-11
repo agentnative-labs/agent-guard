@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,7 @@ import (
 	"github.com/semiherdogan/agent-guard/internal/policy"
 	"github.com/semiherdogan/agent-guard/internal/project"
 	"github.com/semiherdogan/agent-guard/internal/trust"
+	"github.com/semiherdogan/agent-guard/internal/ui"
 )
 
 const (
@@ -29,6 +31,14 @@ const (
 	lineEnd        = "\n"
 	escapedRuneFmt = `\u%04X`
 	keptControls   = "\n\t"
+
+	createdWord    = "created"
+	trustedWord    = "trusted"
+	removedWord    = "removed"
+	reviewKeyWidth = len("project:")
+	ruleChar       = "-"
+	ruleWidth      = 40
+	gutterSep      = "|"
 
 	projectFileMode os.FileMode = 0o644
 )
@@ -42,15 +52,16 @@ var stdinIsTerminal = func(stdin io.Reader) bool {
 }
 
 // askYes prints prompt and reads one answer line. It returns ExitOK for yes, ExitFailed (after printing declined) for any other answer and ExitError when the read fails.
-func askYes(cmd string, stdin io.Reader, stdout, stderr io.Writer, prompt, declined string) int {
-	printf(stdout, "%s", prompt)
+func askYes(cmd string, stdin io.Reader, out *ui.Printer, stderr io.Writer, prompt, declined string) int {
+	out.Blank()
+	out.Printf("%s", out.Emph(prompt))
 	answer, err := bufio.NewReader(stdin).ReadString(answerEnd)
 	if err != nil && !errors.Is(err, io.EOF) {
 		printf(stderr, "%s: %v\n", cmd, err)
 		return ExitError
 	}
 	if !slices.Contains(trustAnswers, strings.ToLower(strings.TrimSpace(answer))) {
-		printf(stdout, "%s\n", declined)
+		out.Printf("%s\n", out.Warning(declined))
 		return ExitFailed
 	}
 	return ExitOK
@@ -99,7 +110,8 @@ func runInit(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		printf(stderr, "init: %s: %v\n", path, errors.Join(werr, cerr))
 		return ExitError
 	}
-	printf(stdout, "created %s\nIt is not applied yet: after editing it, run agent-guard trust yourself in a terminal to review and approve it.\n", path)
+	p := newPrinter(stdout)
+	p.Printf("%s %s\nIt is not applied yet: after editing it, run agent-guard trust yourself in a terminal to review and approve it.\n", p.Success(createdWord), escapeControl(path))
 	return ExitOK
 }
 
@@ -137,12 +149,9 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 
-	content := escapeControl(string(repo.Data))
-	if !strings.HasSuffix(content, lineEnd) {
-		content += lineEnd
-	}
-	printf(stdout, "project: %s\nfile: %s\nsha256: %s\n\n%s\n", escapeControl(proj.Key), escapeControl(repo.Path), repo.SHA256, content)
-	if code := askYes(cmdTrust, stdin, stdout, stderr, trustPrompt, "not trusted"); code != ExitOK {
+	out := newPrinter(stdout)
+	printTrustReview(out, escapeControl(proj.Key), escapeControl(repo.Path), repo.SHA256, escapeControl(string(repo.Data)))
+	if code := askYes(cmdTrust, stdin, out, stderr, trustPrompt, "not trusted"); code != ExitOK {
 		return code
 	}
 
@@ -157,8 +166,24 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		printf(stderr, "trust: %v\n", err)
 		return ExitError
 	}
-	printf(stdout, "trusted %s for project %s\n", escapeControl(repo.Path), escapeControl(proj.Key))
+	out.Printf("%s %s for project %s\n", out.Success(trustedWord), escapeControl(repo.Path), escapeControl(proj.Key))
 	return ExitOK
+}
+
+// printTrustReview shows the header and the escaped file; only the gutter and rules are styled, never the content.
+func printTrustReview(out *ui.Printer, project, file, sum, escaped string) {
+	out.Printf("%-*s %s\n", reviewKeyWidth, "project:", project)
+	out.Printf("%-*s %s\n", reviewKeyWidth, "file:", file)
+	out.Printf("%-*s %s\n", reviewKeyWidth, "sha256:", sum)
+	out.Blank()
+	rule := out.Muted(strings.Repeat(ruleChar, ruleWidth))
+	lines := strings.Split(strings.TrimSuffix(escaped, lineEnd), lineEnd)
+	gutter := len(strconv.Itoa(len(lines)))
+	out.Printf("%s\n", rule)
+	for i, line := range lines {
+		out.Printf("%s %s\n", out.Muted(fmt.Sprintf("%*d %s", gutter, i+1, gutterSep)), line)
+	}
+	out.Printf("%s\n", rule)
 }
 
 func runUntrust(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -181,16 +206,17 @@ func runUntrust(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		printf(stderr, "untrust: %v\n", err)
 		return ExitError
 	}
+	out := newPrinter(stdout)
 	removed := store.Remove(proj.Key)
 	if removed == 0 {
-		printf(stdout, "no trust records for project %s\n", proj.Key)
+		out.Printf("%s\n", out.Muted(fmt.Sprintf("no trust records for project %s", escapeControl(proj.Key))))
 		return ExitOK
 	}
 	if err := trust.Save(storePath, store); err != nil {
 		printf(stderr, "untrust: %v\n", err)
 		return ExitError
 	}
-	printf(stdout, "removed %d trust record(s) for project %s\n", removed, proj.Key)
+	out.Printf("%s %d trust record(s) for project %s\n", out.Success(removedWord), removed, escapeControl(proj.Key))
 	return ExitOK
 }
 
