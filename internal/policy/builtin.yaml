@@ -28,6 +28,9 @@ roles:
       - "true"
       - date
       - which
+      - type
+      - command -v
+      - command -V
       - basename
       - dirname
       - realpath

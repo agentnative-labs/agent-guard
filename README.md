@@ -99,7 +99,7 @@ More options:
 
 The global policy lives at `~/.config/agent-guard/policy.yaml`. The built-in roles are:
 
-- `readonly`: a fixed allowlist of read commands (`ls`, `cat`, `grep`, `jq`, and others), with argument-aware rules for `git` (read-only subcommands), `sed` (print scripts only), `awk`, `xargs`, `sort`, `uniq`, `yq`, `fd`, `rg` and `file`. It also allows `shellcheck`, `node` only as `node --check FILE` (`check-only`), and `bash`/`sh` only as `bash -n FILE` to check syntax (`syntax-only`; `bash -c 'COMMAND'` is still decided by its inner commands).
+- `readonly`: a fixed allowlist of read commands (`ls`, `cat`, `grep`, `jq`, and others, including the lookups `which`, `type` and `command -v`), with argument-aware rules for `git` (read-only subcommands), `sed` (print scripts only), `awk`, `xargs`, `sort`, `uniq`, `yq`, `fd`, `rg` and `file`. It also allows `shellcheck`, `node` only as `node --check FILE` (`check-only`), and `bash`/`sh` only as `bash -n FILE` to check syntax (`syntax-only`; `bash -c 'COMMAND'` is still decided by its inner commands).
 - `writer`: every command allowed, except commands that name a protected path.
 - `unrestricted`: every command allowed, protected paths included (`ignore_protected_paths: true`).
 

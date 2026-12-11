@@ -119,6 +119,55 @@ func TestInnerCommandChecked(t *testing.T) {
 	}
 }
 
+func TestInnerCommandCheckedReplace(t *testing.T) {
+	var got []string
+	decide := func(argv []shell.Word) (bool, string) {
+		got = nil
+		for _, w := range argv {
+			got = append(got, w.Text)
+		}
+		return argv[0].Text == "wc" || argv[0].Text == "git", "inner denied"
+	}
+	const trailing, empty = "trailing arguments", "must not be empty"
+	rows := []struct {
+		line  string
+		allow bool
+		want  string // inner command checked when allowed, reason fragment when denied
+	}{
+		{"xargs -I {} wc {}", true, "wc"},
+		{"xargs -I {} wc -l {} {}", true, "wc -l"},
+		{"xargs -I{} wc {}", true, "wc"},
+		{"xargs -I {} git log --format={} {}.txt", true, "git log"},
+		{"xargs -n 1 -I {} -0 wc {}", true, "wc"},
+		{"xargs -I {} -I @ wc @ {}", true, "wc"},
+		{"xargs -I {} -I @ wc {} x@y", true, "wc"},
+		{"xargs -I {} wc -l", true, "wc -l"},
+		{"xargs -I {} {} x", false, trailing},
+		{"xargs -I {} w{} x", false, trailing},
+		{"xargs -I c cat file", false, trailing},
+		{"xargs -I wc wc file", false, trailing},
+		{"xargs -I {} wc {} -l", false, trailing},
+		{"xargs -I {} -I @ wc {} -l @", false, trailing},
+		{"xargs -I {} git {} status", false, trailing},
+		{"xargs -I '' wc", false, empty},
+		{"xargs -I {} -I '' wc {}", false, empty},
+		{"xargs -I {} sed -n {}", false, "appends operands from stdin"},
+	}
+	for _, r := range rows {
+		got = nil
+		ok, reason := run(t, rules.InnerCommandCheck, r.line, decide)
+		if ok != r.allow {
+			t.Errorf("%q: ok=%v want %v (%s)", r.line, ok, r.allow, reason)
+		}
+		if !ok && !strings.Contains(reason, r.want) {
+			t.Errorf("%q: reason %q does not mention %q", r.line, reason, r.want)
+		}
+		if ok && strings.Join(got, " ") != r.want {
+			t.Errorf("%q: inner checked = %q want %q", r.line, got, r.want)
+		}
+	}
+}
+
 func TestXargsInner(t *testing.T) {
 	a, err := shell.Analyze("xargs -p -n 2 -0 git push")
 	if err != nil {

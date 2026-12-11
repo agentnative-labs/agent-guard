@@ -7,9 +7,13 @@ import (
 )
 
 const (
-	xargsFlagOptions  = "0rt"
-	xargsValueOptions = "nPLIds"
-	shortOptionLen    = 2
+	xargsFlagOptions   = "0rt"
+	xargsValueOptions  = "nPLIds"
+	xargsReplaceOption = "I"
+	shortOptionLen     = 2
+
+	reasonXargsReplaceTrailing = "with xargs -I the placeholder may only appear in the trailing arguments of the command"
+	reasonXargsReplaceEmpty    = "with xargs -I the placeholder must not be empty; use a placeholder such as {}"
 )
 
 // Short value options known only to the lenient skip; strict mode rejects them.
@@ -21,7 +25,8 @@ var xargsLongValueOptions = []string{
 	"--arg-file", "--delimiter", "--max-args", "--max-chars", "--max-procs", "--process-slot-var",
 }
 
-// Commands whose operands are only checked on the command line; xargs would append unchecked ones from stdin.
+// Commands whose operands are only checked on the command line; xargs would append unchecked ones from stdin,
+// or substitute them for the -I placeholder, so words holding the placeholder are treated as such operands.
 var xargsOperandCheckedCommands = map[string]bool{"sed": true, "awk": true, "curl": true, "node": true, "bash": true, "sh": true}
 
 // XargsInner returns the command that xargs runs. Strict mode accepts only the allowed options and reports
@@ -66,8 +71,25 @@ func xargsInnerChecked(args []shell.Word, ctx Context) (bool, string) {
 	if !ok {
 		return false, "xargs is only allowed with the options -0 -r -t and -n -P -L -I -d -s VALUE"
 	}
+	replace := xargsReplaceStrings(args[:len(args)-len(inner)])
+	for _, r := range replace {
+		if r == "" {
+			return false, reasonXargsReplaceEmpty
+		}
+	}
 	if len(inner) == 0 {
 		return true, ""
+	}
+	if first := firstReplaced(inner, replace); first >= 0 {
+		if first == 0 {
+			return false, reasonXargsReplaceTrailing
+		}
+		for _, w := range inner[first:] {
+			if !containsAny(w.Text, replace) {
+				return false, reasonXargsReplaceTrailing
+			}
+		}
+		inner = inner[:first]
 	}
 	if xargsOperandCheckedCommands[inner[0].Text] {
 		return false, "xargs cannot run " + inner[0].Text + " because it appends operands from stdin that cannot be checked"
@@ -76,4 +98,46 @@ func xargsInnerChecked(args []shell.Word, ctx Context) (bool, string) {
 		return false, "the command run by xargs is denied: " + reason
 	}
 	return true, ""
+}
+
+// xargsReplaceStrings returns the -I values from option words that already passed the strict XargsInner parse.
+func xargsReplaceStrings(opts []shell.Word) []string {
+	var out []string
+	for i := 0; i < len(opts); i++ {
+		arg := opts[i].Text
+		if len(arg) == shortOptionLen && strings.Contains(xargsFlagOptions, arg[len(optionPrefix):]) {
+			continue
+		}
+		letter := arg[len(optionPrefix) : len(optionPrefix)+1]
+		value := arg[len(optionPrefix)+1:]
+		if len(arg) == shortOptionLen {
+			i++
+			if i >= len(opts) {
+				break
+			}
+			value = opts[i].Text
+		}
+		if letter == xargsReplaceOption {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+func firstReplaced(words []shell.Word, replace []string) int {
+	for i, w := range words {
+		if containsAny(w.Text, replace) {
+			return i
+		}
+	}
+	return -1
+}
+
+func containsAny(s string, subs []string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }

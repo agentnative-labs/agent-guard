@@ -233,3 +233,41 @@ cases:
   - {command: "file f", agent: explorer, expect: allow}
   - {command: "file -C -m magic", agent: explorer, expect: deny}
   - {command: "file --compile -m magic", agent: explorer, expect: deny}
+  # Lookup commands: type, which, command -v/-V
+  - {command: "command -v git", agent: explorer, expect: allow}
+  - {command: "command -V git", agent: explorer, expect: allow}
+  - {command: "command -v git rg", agent: explorer, expect: allow}
+  - {command: "command -v -p ls", agent: explorer, expect: allow}
+  - {command: "command '-v' git", agent: explorer, expect: allow}
+  - {command: "type git", agent: explorer, expect: allow}
+  - {command: "type -a git", agent: explorer, expect: allow}
+  - {command: "which git", agent: explorer, expect: allow}
+  - {command: "echo git | xargs command -v", agent: explorer, expect: allow}
+  - {command: "bash -c 'command -v git'", agent: explorer, expect: allow}
+  - {command: "command ls", agent: explorer, expect: deny}
+  - {command: "command rm -rf x", agent: explorer, expect: deny}
+  - {command: "command", agent: explorer, expect: deny}
+  - {command: "command -p ls", agent: explorer, expect: deny}
+  - {command: "command -pv ls", agent: explorer, expect: deny}
+  - {command: "command -vp ls", agent: explorer, expect: deny}
+  - {command: "command -- ls", agent: explorer, expect: deny}
+  - {command: "builtin type git", agent: explorer, expect: deny}
+  - {command: "command -v git; command rm x", agent: explorer, expect: deny}
+  - {command: "command -v ~/.ssh/id_rsa", agent: explorer, expect: deny}
+  - {command: "command -v $(echo ls)", agent: explorer, expect: deny}
+  - {command: "command \"$X\" git", agent: explorer, expect: deny}
+  - {command: "PATH=/tmp command -v git", agent: explorer, expect: deny}
+  - {command: "echo rm | xargs command", agent: explorer, expect: deny}
+  - {command: "bash -c 'command ls'", agent: explorer, expect: deny}
+  # xargs -I placeholder
+  - {command: "echo rm | xargs -I -v command -v -rf /tmp/x", agent: explorer, expect: deny}
+  - {command: "echo rm | xargs -I-v command -v x", agent: explorer, expect: deny}
+  - {command: "echo push | xargs -I status git status", agent: explorer, expect: deny}
+  - {command: "echo x | xargs -I {} {} foo", agent: explorer, expect: deny}
+  - {command: "echo x | xargs -I {} git {} status", agent: explorer, expect: deny}
+  - {command: "echo x | xargs -I c cat file", agent: explorer, expect: deny}
+  - {command: "echo x | xargs -I {} grep {} file", agent: explorer, expect: deny}
+  - {command: "echo a.txt | xargs -I {} cat {}", agent: explorer, expect: allow}
+  - {command: "echo git | xargs -I {} command -v {}", agent: explorer, expect: allow}
+  - {command: "echo foo | xargs -I {} grep -r file -e {}", agent: explorer, expect: allow}
+  - {command: "echo HEAD | xargs -I {} git show {}", agent: explorer, expect: allow}
