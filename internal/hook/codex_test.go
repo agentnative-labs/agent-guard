@@ -21,20 +21,20 @@ func TestCodexDecisions(t *testing.T) {
 	}{
 		{"string command allowed", fixture(t, "codex_allowed.json"), []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
 		{"string command denied", fixture(t, "codex_string.json"), []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{"agent-guard: policy decision, blocked for agent explorer (role readonly)\n", `command "rm -rf build"`}},
+			[]string{"agent-guard: blocked for agent explorer (role readonly)\n- rm -rf build: \"rm\" is not in this role's allowlist\nFor reads, use an allowlisted read command; for file changes, delegate to a writer agent.\n"}},
 		{"no agent is the default role", fixture(t, "codex_string.json"), nil, hook.ExitAllow, nil},
 		{"argv shell script", fixture(t, "codex_argv_script.json"), []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{`command "rm -rf x"`}},
+			[]string{"\n- rm -rf x: "}},
 		{"argv words are joined with quoting", fixture(t, "codex_argv_words.json"), []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{`command "rm -rf 'my dir; ls'"`}},
+			[]string{"\n- rm -rf 'my dir; ls': "}},
 		{"argv bash -lc unwraps", `{"tool_name":"Bash","tool_input":{"command":["bash","-lc","ls"]}}`, []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
 		{"argv /bin/zsh -lc unwraps", `{"tool_name":"Bash","tool_input":{"command":["/bin/zsh","-lc","ls"]}}`, []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
 		{"argv relative shell path is joined", `{"tool_name":"Bash","tool_input":{"command":["./bash","-c","ls"]}}`, []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{`command "./bash -c ls"`}},
+			[]string{"\n- ./bash -c ls: "}},
 		{"argv other shell path is joined", `{"tool_name":"Bash","tool_input":{"command":["/tmp/x/sh","-lc","ls"]}}`, []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{`command "/tmp/x/sh -lc ls"`}},
+			[]string{"\n- /tmp/x/sh -lc ls: "}},
 		{"argv with four elements is joined", `{"tool_name":"Bash","tool_input":{"command":["bash","-lc","ls","x"]}}`, []string{agentFlag, "explorer"}, hook.ExitBlock,
-			[]string{`command "bash -lc ls x"`}},
+			[]string{"\n- bash -lc ls x: "}},
 		{"non-Bash tool", fixture(t, "codex_non_bash.json"), []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
 		{"missing command", `{"tool_name":"Bash","tool_input":{}}`, []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
 		{"null command", `{"tool_name":"Bash","tool_input":{"command":null}}`, []string{agentFlag, "explorer"}, hook.ExitAllow, nil},
@@ -58,6 +58,9 @@ func TestCodexDecisions(t *testing.T) {
 		}
 		if tt.want == hook.ExitAllow && errOut != "" {
 			t.Errorf("%s: allow must be silent: %q", tt.name, errOut)
+		}
+		if tt.want == hook.ExitBlock && !strings.HasPrefix(errOut, hook.BlockedPrefix) {
+			t.Errorf("%s: stderr %q must start with the blocked prefix", tt.name, errOut)
 		}
 		for _, want := range tt.stderr {
 			if !strings.Contains(errOut, want) {
@@ -116,7 +119,7 @@ func TestCodexUnrecognizedShapeFails(t *testing.T) {
 	for payload, want := range tests {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(payload, hook.HarnessCodex)
-		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, want) {
+		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, want) {
 			t.Errorf("%s: exit %d stdout %q stderr %q, want %q", payload, code, out, errOut, want)
 		}
 		if want != "invalid hook payload" && !strings.Contains(errOut, "unrecognized Codex payload shape") {
@@ -129,7 +132,7 @@ func TestCodexFailClosed(t *testing.T) {
 	for _, stdin := range []string{"", "not json", `{"tool_name":7}`, `{"tool_name":"Bash","cwd":1,"tool_input":{"command":"ls"}}`} {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(stdin, hook.HarnessCodex)
-		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
+		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) {
 			t.Errorf("%q: exit %d stdout %q stderr %q", stdin, code, out, errOut)
 		}
 	}
@@ -146,7 +149,7 @@ func TestHookFlags(t *testing.T) {
 	} {
 		setup(t, mappedPolicy)
 		code, out, errOut := runHook(payload, args...)
-		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
+		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
 		}
 	}
@@ -159,11 +162,12 @@ func TestHookFlags(t *testing.T) {
 func TestClaudeAgentFlagIsFallback(t *testing.T) {
 	setup(t, mappedPolicy)
 	payload := `{"tool_name":"Bash","tool_input":{"command":"rm x"}}`
-	if code, _, _ := runHook(payload, hook.HarnessClaude, agentFlag, "explorer"); code != hook.ExitBlock {
-		t.Errorf("--agent must apply without agent_type: exit %d", code)
+	code, out, errOut := runHook(payload, hook.HarnessClaude, agentFlag, "explorer")
+	if reason := claudeDeny(t, code, out, errOut); !strings.Contains(reason, "for agent explorer") {
+		t.Errorf("--agent must apply without agent_type: %q", reason)
 	}
 	withType := `{"tool_name":"Bash","agent_type":"someone","tool_input":{"command":"rm x"}}`
-	if code, _, _ := runHook(withType, hook.HarnessClaude, agentFlag, "explorer"); code != hook.ExitAllow {
-		t.Errorf("agent_type must win: exit %d", code)
+	if code, out, _ := runHook(withType, hook.HarnessClaude, agentFlag, "explorer"); code != hook.ExitAllow || out != "" {
+		t.Errorf("agent_type must win: exit %d stdout %q", code, out)
 	}
 }

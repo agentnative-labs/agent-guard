@@ -2,6 +2,7 @@ package hook_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,61 +75,120 @@ func TestClaudeSilentCases(t *testing.T) {
 	}
 }
 
+// claudeDeny asserts the Claude Code deny protocol and returns the reason: exit 0, nothing on stderr, and stdout
+// exactly one JSON object with exactly the decision keys, followed by a newline.
+func claudeDeny(t *testing.T, code int, out, errOut string) string {
+	t.Helper()
+	if code != hook.ExitAllow || errOut != "" || !strings.HasSuffix(out, "\n") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+	var top map[string]map[string]string
+	if err := json.Unmarshal([]byte(out), &top); err != nil {
+		t.Fatalf("stdout %q: %v", out, err)
+	}
+	inner, ok := top["hookSpecificOutput"]
+	if len(top) != 1 || !ok || len(inner) != 3 || inner["hookEventName"] != "PreToolUse" || inner["permissionDecision"] != "deny" {
+		t.Fatalf("stdout %q", out)
+	}
+	reason, ok := inner["permissionDecisionReason"]
+	if !ok || strings.HasPrefix(reason, "\n") || strings.HasSuffix(reason, "\n") {
+		t.Fatalf("reason %q", reason)
+	}
+	return reason
+}
+
 func TestClaudeDenied(t *testing.T) {
 	tests := []struct {
 		name    string
 		fixture string
-		want    []string
+		want    string
 	}{
 		{"mapped agent, denied command", "claude_agent_denied.json",
-			[]string{"agent-guard: policy decision, blocked for agent explorer (role readonly)\n", `denied: role readonly, command "rm -rf build": `}},
+			"agent-guard: blocked for agent explorer (role readonly)\n" +
+				"- rm -rf build: \"rm\" is not in this role's allowlist\n" +
+				"For reads, use an allowlisted read command; for file changes, delegate to a writer agent."},
 		{"only the denied part is listed", "claude_agent_multi.json",
-			[]string{"agent-guard: policy decision, blocked for agent explorer (role readonly)\n", `command "rm -rf build"`}},
+			"agent-guard: blocked for agent explorer (role readonly)\n" +
+				"- rm -rf build: \"rm\" is not in this role's allowlist\n" +
+				"For reads, use an allowlisted read command; for file changes, delegate to a writer agent."},
 		{"deny_always without agent_type", "claude_deny_always.json",
-			[]string{"agent-guard: policy decision, blocked for agent none (role unrestricted)\n", "deny_always"}},
+			"agent-guard: blocked for agent none (role unrestricted)\n" +
+				"- git push origin main: matches the deny_always entry \"git push\" (global policy)\n" +
+				"This is blocked for every role; do not retry it, ask the user to run it."},
 	}
 	for _, tt := range tests {
 		setup(t, mappedPolicy)
-		code, out, errOut := runHook(fixture(t, tt.fixture), "claude")
-		if code != hook.ExitBlock || out != "" {
-			t.Errorf("%s: exit %d stdout %q", tt.name, code, out)
+		code, out, errOut := runHook(fixture(t, tt.fixture), hook.HarnessClaude)
+		if got := claudeDeny(t, code, out, errOut); got != tt.want {
+			t.Errorf("%s: reason\n%s\nwant\n%s", tt.name, got, tt.want)
 		}
-		for _, want := range tt.want {
-			if !strings.Contains(errOut, want) {
-				t.Errorf("%s: stderr %q lacks %q", tt.name, errOut, want)
-			}
-		}
-		if strings.Contains(errOut, "allowed:") {
-			t.Errorf("%s: stderr lists an allowed part: %q", tt.name, errOut)
-		}
-	}
-
-	setup(t, mappedPolicy)
-	_, _, errOut := runHook(fixture(t, "claude_agent_multi.json"), "claude")
-	if lines := strings.Split(strings.Trim(errOut, "\n"), "\n"); len(lines) != 2 {
-		t.Errorf("want header plus one denied line, got %q", errOut)
 	}
 }
 
-func TestDenialStartsOnItsOwnLine(t *testing.T) {
-	setup(t, mappedPolicy)
-	_, _, errOut := runHook(fixture(t, "claude_agent_denied.json"), "claude")
-	if !strings.HasPrefix(errOut, "\n"+hook.BlockedPrefix+" for agent explorer (role readonly)\n") {
-		t.Errorf("stderr %q", errOut)
+func TestDenialTextIsCompact(t *testing.T) {
+	const (
+		header    = "agent-guard: blocked for agent explorer (role readonly)\n"
+		guidance  = "For reads, use an allowlisted read command; for file changes, delegate to a writer agent."
+		floor     = "This is blocked for every role; do not retry it, ask the user to run it."
+		protected = "Do not retry it and do not look for another way to read this path; ask the user."
+	)
+	tests := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{"one denied command", "rm -rf build",
+			header + "- rm -rf build: \"rm\" is not in this role's allowlist\n" + guidance},
+		{"same advice appears once", "rm x; touch y && mv a b",
+			header + "- rm x: \"rm\" is not in this role's allowlist\n" +
+				"- touch y: \"touch\" is not in this role's allowlist\n" +
+				"- mv a b: \"mv\" is not in this role's allowlist\n" + guidance},
+		{"mixed advice in first-appearance order", "rm x; cat ~/.kube/config; git push; mv a b",
+			header + "- ~/.kube/config: the command touches a protected path (global policy protected_paths ~/.kube)\n" +
+				"- rm x: \"rm\" is not in this role's allowlist\n" +
+				"- git push: matches the deny_always entry \"git push\" (global policy)\n" +
+				"- mv a b: \"mv\" is not in this role's allowlist\n" +
+				protected + "\n" + guidance + "\n" + floor},
+		{"findings", "ls $(rm x) > out",
+			header + "- rm x: \"rm\" is not in this role's allowlist\n" +
+				"- $(rm x): command or process substitution (a backtick, `$(`, `<(` or `>(` outside single quotes) runs a command; put literal backticks and `$` inside single quotes\n" +
+				"- > out: output redirection to a file (only >/dev/null, >&N and input redirection are allowed)\n" + guidance},
+		{"control characters stay on the item line", "rm 'a\nb\tc'",
+			header + "- rm 'a\\nb\\tc': \"rm\" is not in this role's allowlist\n" + guidance},
+	}
+	const policy = mappedPolicy + "protected_paths: [\"~/.kube\"]\n"
+	for _, tt := range tests {
+		setup(t, policy)
+		cwd := t.TempDir()
+		stdin := piPayload(t, map[string]any{"command": tt.command, "agent": "explorer", "cwd": cwd})
+		code, out, errOut := runHook(stdin, hook.HarnessGeneric)
+		if code != hook.ExitBlock || out != "" || errOut != tt.want+"\n" {
+			t.Errorf("%s: exit %d stdout %q stderr\n%s\nwant\n%s", tt.name, code, out, errOut, tt.want)
+		}
+		claude := payload(t, cwd, tt.command)
+		code, out, errOut = runHook(claude, hook.HarnessClaude)
+		if got := claudeDeny(t, code, out, errOut); got != tt.want {
+			t.Errorf("%s: claude reason\n%s\nwant\n%s", tt.name, got, tt.want)
+		}
 	}
 }
 
-func TestGuardFailureStartsOnItsOwnLine(t *testing.T) {
+func TestClaudeReasonRoundTrips(t *testing.T) {
 	setup(t, mappedPolicy)
-	_, _, errOut := runHook("not json", "claude")
-	if !strings.HasPrefix(errOut, "\n"+guardFailure) {
-		t.Errorf("stderr %q", errOut)
+	command := "rm \"a > b\" 'c & d' <in.txt\nrm ünï€ '<x>'"
+	code, out, errOut := runHook(payload(t, t.TempDir(), command), hook.HarnessClaude)
+	reason := claudeDeny(t, code, out, errOut)
+	for _, raw := range []string{"&", "<", ">"} {
+		if !strings.Contains(out, raw) {
+			t.Errorf("stdout must keep %q unescaped: %q", raw, out)
+		}
 	}
-}
-
-func TestHasPrefixIgnoresLeadingNewline(t *testing.T) {
-	if !hook.HasPrefix("\n"+hook.BlockedPrefix+" x", hook.BlockedPrefix) || hook.HasPrefix("\n"+hook.FailurePrefix, hook.BlockedPrefix) {
-		t.Error("HasPrefix must trim only the leading newline and compare the rest")
+	want := "agent-guard: blocked for agent explorer (role readonly)\n" +
+		"- rm \"a > b\" 'c & d': \"rm\" is not in this role's allowlist\n" +
+		"- rm ünï€ '<x>': \"rm\" is not in this role's allowlist\n" +
+		"For reads, use an allowlisted read command; for file changes, delegate to a writer agent."
+	if reason != want {
+		t.Errorf("reason\n%s\nwant\n%s", reason, want)
 	}
 }
 
@@ -136,17 +196,19 @@ func TestClaudeKeysAreExact(t *testing.T) {
 	tests := []struct {
 		name    string
 		payload string
-		want    int
+		deny    bool
 	}{
-		{"duplicate command key in other case", `{"tool_name":"Bash","tool_input":{"command":"git push","COMMAND":"ls"}}`, hook.ExitBlock},
-		{"upper-case tool_name does not select the tool", `{"TOOL_NAME":"Bash","tool_name":"Read","tool_input":{"command":"git push"}}`, hook.ExitAllow},
-		{"upper-case agent_type is ignored", `{"tool_name":"Bash","agent_type":"explorer","AGENT_TYPE":"implementer","tool_input":{"command":"rm x"}}`, hook.ExitBlock},
+		{"duplicate command key in other case", `{"tool_name":"Bash","tool_input":{"command":"git push","COMMAND":"ls"}}`, true},
+		{"upper-case tool_name does not select the tool", `{"TOOL_NAME":"Bash","tool_name":"Read","tool_input":{"command":"git push"}}`, false},
+		{"upper-case agent_type is ignored", `{"tool_name":"Bash","agent_type":"explorer","AGENT_TYPE":"implementer","tool_input":{"command":"rm x"}}`, true},
 	}
 	for _, tt := range tests {
 		setup(t, mappedPolicy)
-		code, out, _ := runHook(tt.payload, "claude")
-		if code != tt.want || out != "" {
-			t.Errorf("%s: exit %d stdout %q, want exit %d", tt.name, code, out, tt.want)
+		code, out, errOut := runHook(tt.payload, hook.HarnessClaude)
+		if tt.deny {
+			claudeDeny(t, code, out, errOut)
+		} else if code != hook.ExitAllow || out != "" || errOut != "" {
+			t.Errorf("%s: exit %d stdout %q stderr %q", tt.name, code, out, errOut)
 		}
 	}
 }
@@ -164,12 +226,13 @@ func TestClaudeFailClosed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		path := setup(t, tt.policy)
-		code, out, errOut := runHook(tt.stdin, "claude")
-		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) {
-			t.Errorf("%s: exit %d stdout %q stderr %q", tt.name, code, out, errOut)
+		code, out, errOut := runHook(tt.stdin, hook.HarnessClaude)
+		reason := claudeDeny(t, code, out, errOut)
+		if !strings.HasPrefix(reason, guardFailure) {
+			t.Errorf("%s: reason %q", tt.name, reason)
 		}
-		if strings.Contains(tt.name, "policy") && !strings.Contains(errOut, path) {
-			t.Errorf("%s: stderr %q lacks policy path %q", tt.name, errOut, path)
+		if strings.Contains(tt.name, "policy") && !strings.Contains(reason, path) {
+			t.Errorf("%s: reason %q lacks policy path %q", tt.name, reason, path)
 		}
 	}
 }
@@ -178,7 +241,7 @@ func TestUnknownOrMissingHarness(t *testing.T) {
 	setup(t, mappedPolicy)
 	for _, args := range [][]string{{"bogus"}, {}, {"claude", "extra"}} {
 		code, out, errOut := runHook(fixture(t, "claude_documented.json"), args...)
-		if code != hook.ExitBlock || out != "" || !hook.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, "supported: "+hook.HarnessClaude) {
+		if code != hook.ExitBlock || out != "" || !strings.HasPrefix(errOut, guardFailure) || !strings.Contains(errOut, "supported: "+hook.HarnessClaude) {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
 		}
 	}

@@ -173,6 +173,22 @@ cases:
   - {command: "echo hi <> f", agent: explorer, expect: deny}
   - {command: "echo hi >| out", agent: explorer, expect: deny}
   - {command: "echo hi >& out", agent: explorer, expect: deny}
+  # Syntax checkers
+  - {command: "shellcheck scripts/build-site.sh", agent: explorer, expect: allow}
+  - {command: "shellcheck -x scripts/a.sh | head -20", agent: explorer, expect: allow}
+  - {command: "node --check site/demo/a.js", agent: explorer, expect: allow}
+  - {command: "bash -n scripts/build-site.sh && shellcheck scripts/build-site.sh", agent: explorer, expect: allow}
+  - {command: "node site/demo/a.js", agent: explorer, expect: deny}
+  - {command: "node --check -r ./x.js a.js", agent: explorer, expect: deny}
+  - {command: "bash scripts/build-site.sh", agent: explorer, expect: deny}
+  - {command: "bash -n -c 'rm x'", agent: explorer, expect: deny}
+  - {command: "bash -n +n <<< 'touch /tmp/x'", agent: explorer, expect: deny}
+  - {command: "echo 'rm -rf x' | sh -n +n", agent: explorer, expect: deny}
+  - {command: "sh -n +x a.sh", agent: explorer, expect: deny}
+  - {command: "for f in site/demo/*.js; do node --check \"$f\"; done", agent: explorer, expect: deny}
+  - {command: "fd -e js | xargs node --check", agent: explorer, expect: deny}
+  - {command: "fd -e sh | xargs shellcheck", agent: explorer, expect: allow}
+  - {command: "NODE_OPTIONS=--require=./x node --check a.js", agent: explorer, expect: deny}
   - {command: "f() { rm x; }", agent: explorer, expect: deny}
   - {command: "$CMD x", agent: explorer, expect: deny}
   - {command: "git diff $REF", agent: explorer, expect: deny}

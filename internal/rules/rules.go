@@ -15,6 +15,8 @@ const (
 	NoPreprocessor     = "no-preprocessor"
 	NoCompile          = "no-compile"
 	FetchOnly          = "fetch-only"
+	CheckOnly          = "check-only"
+	SyntaxOnly         = "syntax-only"
 	reasonNonLiteral   = "the arguments contain a shell expansion that cannot be checked statically; write them as literals"
 	optionPrefix       = "-"
 	longOptionPrefix   = "--"
@@ -45,6 +47,8 @@ var registry = map[string]Func{
 	NoPreprocessor:    deniedFlagsRule("rg", "--pre"),
 	NoCompile:         deniedFlagsRule("file", "-C", "--compile"),
 	FetchOnly:         curlFetchOnly,
+	CheckOnly:         checkOnlyNode,
+	SyntaxOnly:        syntaxOnlyShell,
 }
 
 func Lookup(name string) (Func, bool) {

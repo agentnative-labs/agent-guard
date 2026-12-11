@@ -287,6 +287,14 @@ func TestPiDoctor(t *testing.T) {
 
 	h.env.RunHook = func(string, []byte, string) harness.HookResult { return harness.HookResult{TimedOut: true} }
 	wantStatus(t, diagnosePi(t, h), checkSample, harness.StatusFail)
+	h.env.RunHook = func(string, []byte, string) harness.HookResult {
+		return harness.HookResult{ExitCode: hook.ExitBlock, Stderr: hook.BlockedPrefix + " for agent none (role readonly)\n"}
+	}
+	wantStatus(t, diagnosePi(t, h), checkSample, harness.StatusOK)
+	h.env.RunHook = func(string, []byte, string) harness.HookResult {
+		return harness.HookResult{ExitCode: hook.ExitBlock, Stderr: hook.FailurePrefix + ": boom\n"}
+	}
+	wantStatus(t, diagnosePi(t, h), checkSample, harness.StatusFail)
 
 	h.writeFile(t, h.piFile(), strings.Replace(h.readPi(t), "spawnSync(", "spawnSync (", 1), 0o644)
 	checks = diagnosePi(t, h)

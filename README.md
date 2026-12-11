@@ -89,7 +89,7 @@ More options:
 
 The global policy lives at `~/.config/agent-guard/policy.yaml`. The built-in roles are:
 
-- `readonly`: a fixed allowlist of read commands (`ls`, `cat`, `grep`, `jq`, and others), with argument-aware rules for `git` (read-only subcommands), `sed` (print scripts only), `awk`, `xargs`, `sort`, `uniq`, `yq`, `fd`, `rg` and `file`.
+- `readonly`: a fixed allowlist of read commands (`ls`, `cat`, `grep`, `jq`, and others), with argument-aware rules for `git` (read-only subcommands), `sed` (print scripts only), `awk`, `xargs`, `sort`, `uniq`, `yq`, `fd`, `rg` and `file`. It also allows `shellcheck`, `node` only as `node --check FILE` (`check-only`), and `bash`/`sh` only as `bash -n FILE` to check syntax (`syntax-only`; `bash -c 'COMMAND'` is still decided by its inner commands).
 - `writer`: every command allowed, except commands that name a protected path.
 - `unrestricted`: every command allowed, protected paths included (`ignore_protected_paths: true`).
 
@@ -148,7 +148,7 @@ projects:
 
 A role defined with `extends` (here `researcher`) inherits the final allow entries, deny entries and rules of its parent, including anything later layers add to the parent, and then adds its own. `extends` is accepted only where a role is first defined, so it cannot re-parent a built-in role.
 
-A role maps a command to a rule under `rules:`. The rule names are `read-only` (git), `print-only` (sed), `no-exec-no-redirect` (awk), `inner-command-checked` (xargs), `stdin-only` (uniq), `no-output-file` (sort), `no-inplace` (yq), `no-exec` (fd), `no-preprocessor` (rg), `no-compile` (file) and `fetch-only` (curl). `fetch-only` is opt-in and not part of the built-in `readonly` role: it limits curl to read-only HTTP(S) fetches from an allowlist of options, so network access stays your decision. URLs must be written with an explicit `http://` or `https://` scheme and without braces or brackets. An explicit allow entry for a command still wins over its rule.
+A role maps a command to a rule under `rules:`. The rule names are `read-only` (git), `print-only` (sed), `no-exec-no-redirect` (awk), `inner-command-checked` (xargs), `stdin-only` (uniq), `no-output-file` (sort), `no-inplace` (yq), `no-exec` (fd), `no-preprocessor` (rg), `no-compile` (file), `check-only` (node), `syntax-only` (bash, sh) and `fetch-only` (curl). `fetch-only` is opt-in and not part of the built-in `readonly` role: it limits curl to read-only HTTP(S) fetches from an allowlist of options, so network access stays your decision. URLs must be written with an explicit `http://` or `https://` scheme and without braces or brackets. An explicit allow entry for a command still wins over its rule.
 
 `deny_always` is a floor that applies to every role, including `unrestricted`. It is checked first, it matches `git` with its global options skipped (`git -C x push` matches `git push`), it also checks the command run by `xargs`, and it can only be set in the built-in and global policies, never by a project.
 
@@ -185,10 +185,20 @@ For a harness that agent-guard does not support, you can wire it by hand with a 
 Result:
 
 - Exit 0 with no output: allow.
-- Exit 2: block. The reason for the model is on stderr: a newline, then a first line starting `agent-guard: policy decision, blocked`.
-- Any failure (invalid JSON, missing, empty or blank `command`, a key of the wrong type, a policy error) is also exit 2, with a message that is a newline followed by a line starting `agent-guard: guard failure, command blocked`. The hook fails closed.
+- Exit 2: block. The reason for the model is on stderr. Its first line starts `agent-guard: blocked`, then comes one line per denied command or construct with its cause, then each piece of advice once, for example:
 
-`generic` is only a hook name. It is not a harness for `install`, `uninstall`, `doctor`, `detect` or `--harness`.
+  ```
+  agent-guard: blocked for agent explorer (role readonly)
+  - rm -rf build: "rm" is not in this role's allowlist
+  - bash scripts/build.sh: bash was blocked: in this role bash and sh may only be used as `bash -n FILE` to check syntax, or as `bash -c 'COMMAND'` whose inner commands are checked individually
+  - git push: matches the deny_always entry "git push" (global policy)
+  For reads, use an allowlisted read command; for file changes, delegate to a writer agent.
+  This is blocked for every role; do not retry it, ask the user to run it.
+  ```
+
+- Any failure (invalid JSON, missing, empty or blank `command`, a key of the wrong type, a policy error) is also exit 2, with a message on stderr starting `agent-guard: guard failure, command blocked`. The hook fails closed.
+
+`generic` is only a hook name. It is not a harness for `install`, `uninstall`, `doctor`, `detect` or `--harness`. `hook codex` and `hook pi` use the same exit code contract. `hook claude` does not: it reports a block, and a guard failure, as a Claude Code JSON decision on stdout (`permissionDecision` `deny` with the same text as `permissionDecisionReason`) and exits 0, so Claude Code shows the model the reason without the hook command line.
 
 ### What a shim must do
 

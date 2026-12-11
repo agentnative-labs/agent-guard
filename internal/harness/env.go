@@ -23,6 +23,7 @@ const (
 // HookResult is the outcome of running an installed hook command once.
 type HookResult struct {
 	ExitCode int
+	Stdout   string
 	Stderr   string
 	TimedOut bool
 	// Err is set when the command could not be started.
@@ -72,12 +73,12 @@ func runHook(command string, stdin []byte, dir string) HookResult {
 	cmd := exec.CommandContext(ctx, shellName, shellFlag, command)
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(stdin)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
 
-	res := HookResult{Stderr: stderr.String()}
+	res := HookResult{Stdout: stdout.String(), Stderr: stderr.String()}
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):

@@ -146,12 +146,14 @@ func TestHookStderrNeverStyled(t *testing.T) {
 	setup(t, policyYAML)
 	cli.SetColor(t, true)
 	const payload = `{"tool_name":"Bash","tool_input":{"command":"git push"}}`
-	code, out, errOut := runIn(payload, "hook", "claude")
-	if code == cli.ExitOK || errOut == "" {
-		t.Fatalf("expected a block: exit %d stderr %q", code, errOut)
-	}
-	if strings.Contains(out, escape) || strings.Contains(errOut, escape) {
-		t.Errorf("hook output styled: stdout %q stderr %q", out, errOut)
+	for _, harness := range []string{"claude", "codex"} {
+		_, out, errOut := runIn(payload, "hook", harness)
+		if out == "" && errOut == "" {
+			t.Fatalf("%s: expected a block", harness)
+		}
+		if strings.Contains(out, escape) || strings.Contains(errOut, escape) {
+			t.Errorf("%s: hook output styled: stdout %q stderr %q", harness, out, errOut)
+		}
 	}
 }
 

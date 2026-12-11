@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -187,14 +188,35 @@ func TestInstallPrint(t *testing.T) {
 		t.Fatalf("shape: %s", out)
 	}
 	e := g[0].Hooks[0]
-	wantCommand := "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard fallback, printed only if the binary is missing: agent-guard on PATH not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
-	if e.Type != "command" || e.Command != wantCommand || e.Timeout != 10 || e.OnFailure != "block" {
+	if e.Type != "command" || e.Command != claudeWrapper || e.Timeout != 10 || e.OnFailure != "block" {
 		t.Errorf("entry %+v", e)
 	}
 	for _, path := range []string{h.cfg, filepath.Join(h.root, "xdg")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("--print created %s", path)
 		}
+	}
+}
+
+// claudeWrapper is the installed Claude Code hook command; existing installations hold it verbatim.
+const claudeWrapper = "command -v agent-guard >/dev/null 2>&1 || { printf '%s\\n' 'agent-guard fallback, printed only if the binary is missing: agent-guard on PATH not found, so shell commands are blocked. Tell the user to reinstall agent-guard or remove its hook from the Claude Code settings.' >&2; exit 2; }; exec agent-guard hook claude"
+
+func TestInstallKeepsCurrentWrapper(t *testing.T) {
+	h := newClaudeHost(t)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{
+		"matcher": "Bash",
+		"hooks":   []any{map[string]any{"type": "command", "command": claudeWrapper, "timeout": 10, "onFailure": "block"}},
+	}}}}); err != nil {
+		t.Fatal(err)
+	}
+	entry := buf.String()
+	h.write(t, entry)
+	code, out, _ := run("install", "--yes", "--harness", "claude")
+	if code != cli.ExitOK || !strings.Contains(out, "already installed") || h.read(t) != entry {
+		t.Errorf("exit %d out %q settings %s", code, out, h.read(t))
 	}
 }
 

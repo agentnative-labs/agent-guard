@@ -472,6 +472,29 @@ func TestSkippedRulesAreReportedOnce(t *testing.T) {
 	}
 }
 
+func TestSyntaxCheckRulesAreSkippedAndShellcheckExported(t *testing.T) {
+	data, err := os.ReadFile(testPolicyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, notes := export.OpenCode(mergeLayers(t, string(data)))
+	rules := rulesFor(cfg, readonlyAgent)
+	for _, command := range []string{"node --check a.js", "bash -n a.sh", "sh -n a.sh"} {
+		if modelAllows(rules, command) {
+			t.Errorf("%q must stay denied in the export", command)
+		}
+	}
+	if !modelAllows(rules, "shellcheck scripts/build-site.sh") {
+		t.Errorf("shellcheck is not exported as an allow")
+	}
+	for _, name := range []string{"node", "bash", "sh"} {
+		want := "agent " + readonlyAgent + ": skipped " + name + ": cannot be expressed as an OpenCode pattern"
+		if !slices.Contains(notes, want) {
+			t.Errorf("notes lack %q", want)
+		}
+	}
+}
+
 func TestFetchOnlyRuleIsSkipped(t *testing.T) {
 	policyYAML := `version: 1
 roles:

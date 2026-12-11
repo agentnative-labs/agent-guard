@@ -235,7 +235,7 @@ func TestDenyReasonsAreActionable(t *testing.T) {
 		d := decide(p, agentReadonly, tt.command)
 		var reasons []string
 		for _, x := range d.Explanations {
-			reasons = append(reasons, x.Reason)
+			reasons = append(reasons, x.Message())
 		}
 		all := strings.Join(reasons, "\n")
 		if d.Verdict != engine.VerdictDenied || !strings.Contains(all, tt.want) {

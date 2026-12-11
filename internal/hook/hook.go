@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/semiherdogan/agent-guard/internal/engine"
 	"github.com/semiherdogan/agent-guard/internal/policy"
@@ -32,67 +34,68 @@ const (
 // AgentFlag names the agent identity used when the payload carries none.
 const AgentFlag = "agent"
 
-// Prefixes the hook writes to stderr when it blocks; doctor recognizes a working decision by them.
+// Prefixes that start every block text; doctor recognizes a working decision by them.
 const (
-	BlockedPrefix = "agent-guard: policy decision, blocked"
+	BlockedPrefix = "agent-guard: blocked"
 	FailurePrefix = "agent-guard: guard failure, command blocked"
 )
-
-// outputLead starts every blocking message so it begins on its own line after the harness's bracketed command label.
-const outputLead = "\n"
-
-// HasPrefix reports whether a hook's stderr starts with prefix, ignoring the leading newline.
-func HasPrefix(stderr, prefix string) bool {
-	return strings.HasPrefix(strings.TrimLeft(stderr, outputLead), prefix)
-}
 
 const (
 	invalidPayload = "invalid hook payload: "
 	hookCommand    = "hook"
+	lineBreak      = "\n"
+	itemLead       = "- "
 )
 
 // parser reduces one harness payload to a request; check false means there is no shell command to decide.
 type parser func(data []byte) (req request, check bool, err error)
 
-var adapters = map[string]parser{
-	HarnessClaude: parseClaude,
-	HarnessCodex:  parseCodex,
-	HarnessPi:     parsePi,
+// reporter hands a block text to the harness and returns the exit code; it must block even when its output fails.
+type reporter func(stdout, stderr io.Writer, text string) int
+
+// adapter is one harness protocol: how its payload reads and how it is told about a block.
+type adapter struct {
+	parse  parser
+	report reporter
+}
+
+var adapters = map[string]adapter{
+	HarnessClaude: {parse: parseClaude, report: reportClaude},
+	HarnessCodex:  {parse: parseCodex, report: reportExitCode},
+	HarnessPi:     {parse: parsePi, report: reportExitCode},
 	// The pi extension and hand-written shims share one neutral payload.
-	HarnessGeneric: parseGeneric,
+	HarnessGeneric: {parse: parseGeneric, report: reportExitCode},
 }
 
 // Run executes `hook HARNESS [--agent NAME]`; every failure path blocks.
-func Run(args []string, stdin io.Reader, _, stderr io.Writer) (code int) {
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+	// Until the harness and its flags are known, there is no protocol but the exit code.
+	report := reporter(reportExitCode)
 	defer func() {
 		if r := recover(); r != nil {
-			failClosed(stderr, fmt.Sprintf("panic: %v", r))
-			code = ExitBlock
+			code = report(stdout, stderr, failureText(fmt.Sprintf("panic: %v", r)))
 		}
 	}()
+	fail := func(detail string) int { return report(stdout, stderr, failureText(detail)) }
 	if len(args) == 0 {
-		failClosed(stderr, fmt.Sprintf("hook expects HARNESS [--%s NAME], supported: %s", AgentFlag, supported()))
-		return ExitBlock
+		return fail(fmt.Sprintf("hook expects HARNESS [--%s NAME], supported: %s", AgentFlag, supported()))
 	}
-	parse, ok := adapters[args[0]]
+	a, ok := adapters[args[0]]
 	if !ok {
-		failClosed(stderr, fmt.Sprintf("unknown harness %q, supported: %s", args[0], supported()))
-		return ExitBlock
+		return fail(fmt.Sprintf("unknown harness %q, supported: %s", args[0], supported()))
 	}
 	fallbackAgent, err := parseAgentFlag(args[1:])
 	if err != nil {
-		failClosed(stderr, fmt.Sprintf("%v; usage: hook HARNESS [--%s NAME], supported: %s", err, AgentFlag, supported()))
-		return ExitBlock
+		return fail(fmt.Sprintf("%v; usage: hook HARNESS [--%s NAME], supported: %s", err, AgentFlag, supported()))
 	}
+	report = a.report
 	data, err := io.ReadAll(stdin)
 	if err != nil {
-		failClosed(stderr, err.Error())
-		return ExitBlock
+		return fail(err.Error())
 	}
-	req, check, err := parse(data)
+	req, check, err := a.parse(data)
 	if err != nil {
-		failClosed(stderr, err.Error())
-		return ExitBlock
+		return fail(err.Error())
 	}
 	if !check {
 		return ExitAllow
@@ -100,7 +103,21 @@ func Run(args []string, stdin io.Reader, _, stderr io.Writer) (code int) {
 	if req.agent == "" {
 		req.agent = fallbackAgent
 	}
-	return decideAndReport(req, stderr)
+	d, resolved, err := decide(req)
+	if err != nil {
+		return fail(err.Error())
+	}
+	// An allow is never reported, so the harness's own permission prompts still apply.
+	if d.Verdict == engine.VerdictAllowed {
+		return ExitAllow
+	}
+	return report(stdout, stderr, blockText(d, resolved.Repo))
+}
+
+// reportExitCode is the plain contract: the text on stderr and exit code 2.
+func reportExitCode(_, stderr io.Writer, text string) int {
+	printf(stderr, "%s%s", text, lineBreak)
+	return ExitBlock
 }
 
 func parseAgentFlag(args []string) (string, error) {
@@ -114,20 +131,6 @@ func parseAgentFlag(args []string) (string, error) {
 		return "", fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	return *agent, nil
-}
-
-// decideAndReport never prints an allow decision, so the harness's own permission prompts still apply.
-func decideAndReport(req request, stderr io.Writer) int {
-	d, resolved, err := decide(req)
-	if err != nil {
-		failClosed(stderr, err.Error())
-		return ExitBlock
-	}
-	if d.Verdict == engine.VerdictAllowed {
-		return ExitAllow
-	}
-	printf(stderr, "%s", blockReason(d, resolved.Repo))
-	return ExitBlock
 }
 
 // decodeObject reads the top-level payload object; JSON null decodes to an empty map.
@@ -175,23 +178,43 @@ func decide(req request) (engine.Decision, policy.Resolved, error) {
 	return engine.Decide(resolved.Policy, req.agent, cwd, req.command), resolved, nil
 }
 
-// blockReason is the text the model sees: a header, then one line per denied explanation, then a note when an untrusted repository file was skipped.
-func blockReason(d engine.Decision, repo policy.RepoFile) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, outputLead+BlockedPrefix+" for agent %s (role %s)\n", d.AgentName(), d.Role)
+// blockText is the text the model sees, without a trailing newline: a header, one line per denied item with its
+// cause, each distinct advice once in first-appearance order, then a note when an untrusted repository file was skipped.
+func blockText(d engine.Decision, repo policy.RepoFile) string {
+	lines := []string{fmt.Sprintf("%s for agent %s (role %s)", BlockedPrefix, d.AgentName(), d.Role)}
+	var advice []string
 	for _, x := range d.Explanations {
-		if x.Verdict == engine.VerdictDenied {
-			fmt.Fprintf(&b, "%s\n", x.Line(d.Role))
+		if x.Verdict != engine.VerdictDenied {
+			continue
+		}
+		lines = append(lines, itemLead+escapeControl(x.Source)+": "+x.Reason)
+		if x.Advice != "" && !slices.Contains(advice, x.Advice) {
+			advice = append(advice, x.Advice)
 		}
 	}
+	lines = append(lines, advice...)
 	if repo.Status == policy.RepoUntrusted {
-		fmt.Fprintf(&b, "note: %s is not trusted, so its rules were not applied; ask the user to run agent-guard trust\n", repo.Path)
+		lines = append(lines, fmt.Sprintf("note: %s is not trusted, so its rules were not applied; ask the user to run agent-guard trust", repo.Path))
+	}
+	return strings.Join(lines, lineBreak)
+}
+
+// escapeControl keeps a command's newlines and other control characters from splitting its item line.
+func escapeControl(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		quoted := strconv.QuoteRune(r)
+		b.WriteString(quoted[1 : len(quoted)-1])
 	}
 	return b.String()
 }
 
-func failClosed(stderr io.Writer, detail string) {
-	printf(stderr, outputLead+FailurePrefix+": %s\n", detail)
+func failureText(detail string) string {
+	return FailurePrefix + ": " + detail
 }
 
 func supported() string {

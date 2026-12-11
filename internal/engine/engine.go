@@ -57,11 +57,13 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 	if !role.Unrestricted() {
 		for _, cmd := range analysis.ShellPrefixes {
 			if name, ok := unsafeAssign(cmd.Assigns); ok {
-				d.deny(Explanation{Subject: SubjectCommand, Source: cmd.Source, Reason: reasonEnvPrefix(name)})
+				cause, advice := reasonEnvPrefix(name)
+				d.deny(Explanation{Subject: SubjectCommand, Source: cmd.Source, Reason: cause, Advice: advice})
 			}
 		}
 		for _, f := range analysis.Findings {
-			d.deny(Explanation{Subject: Subject(f.Kind), Source: f.Source, Reason: reasonFinding(f.Kind)})
+			cause, advice := reasonFinding(f.Kind)
+			d.deny(Explanation{Subject: Subject(f.Kind), Source: f.Source, Reason: cause, Advice: advice})
 		}
 	}
 	return d
@@ -95,8 +97,8 @@ func (ev *evaluator) wildcardLayer() policy.Layer {
 }
 
 func (ev *evaluator) command(cmd shell.Command) Explanation {
-	denied := func(reason string) Explanation {
-		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictDenied, Reason: reason}
+	denied := func(cause, advice string) Explanation {
+		return Explanation{Subject: SubjectCommand, Source: cmd.Source, Verdict: VerdictDenied, Reason: cause, Advice: advice}
 	}
 
 	if entry, ok := ev.denyAlways(cmd.Words); ok {
@@ -121,7 +123,7 @@ func (ev *evaluator) command(cmd shell.Command) Explanation {
 	if ref, ok := ev.role.Rules[name]; ok {
 		fn, registered := rules.Lookup(ref.Name)
 		if !registered {
-			return denied(reasonUnknownRule(ref.Name))
+			return denied(reasonUnknownRule(ref.Name), "")
 		}
 		ctx := rules.Context{DecideInner: ev.decideInner}
 		if allowed, reason := fn(cmd.Words[1:], ctx); !allowed {
@@ -138,7 +140,7 @@ func (ev *evaluator) decideInner(argv []shell.Word) (bool, string) {
 		texts[i] = w.Text
 	}
 	x := ev.command(shell.Command{Words: argv, Source: strings.Join(texts, " ")})
-	return x.Verdict == VerdictAllowed, x.Reason
+	return x.Verdict == VerdictAllowed, x.Message()
 }
 
 // candidate is an allow or deny entry that matched a command.

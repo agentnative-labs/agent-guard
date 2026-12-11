@@ -54,7 +54,7 @@ func diagnoseClaude(env Env) []Check {
 	diagnoseVersion(env, checks.add)
 	diagnosePolicy(env, checks.add)
 	if entry != nil {
-		diagnoseSample(env, entry.Command, hook.ClaudeSamplePayload, checks.add)
+		diagnoseSample(env, entry.Command, hook.ClaudeSamplePayload, judgeClaude, checks.add)
 	}
 	return checks
 }
@@ -178,8 +178,11 @@ func diagnosePolicy(env Env, add addCheck) {
 // samplePayload builds a harness payload for command run in cwd.
 type samplePayload func(cwd, command string) ([]byte, error)
 
+// sampleJudge reads the outcome of a sample run that finished, by the harness's hook output protocol.
+type sampleJudge func(res HookResult) (Status, string)
+
 // diagnoseSample runs command once with a harness payload for a harmless shell command in an empty temp directory.
-func diagnoseSample(env Env, command string, payloadOf samplePayload, add addCheck) {
+func diagnoseSample(env Env, command string, payloadOf samplePayload, judge sampleJudge, add addCheck) {
 	dir, err := os.MkdirTemp("", sampleDirPattern)
 	if err != nil {
 		add(checkSample, StatusFail, "%v", err)
@@ -193,17 +196,52 @@ func diagnoseSample(env Env, command string, payloadOf samplePayload, add addChe
 	}
 
 	res := env.RunHook(command, payload, dir)
-	stderr := strings.TrimSpace(res.Stderr)
 	switch {
 	case res.TimedOut:
 		add(checkSample, StatusFail, "the hook timed out")
 	case res.Err != nil:
 		add(checkSample, StatusFail, "the hook could not start: %v", res.Err)
-	case res.ExitCode == hook.ExitAllow:
-		add(checkSample, StatusOK, "allowed %q", sampleCommand)
-	case res.ExitCode == hook.ExitBlock && hook.HasPrefix(res.Stderr, hook.BlockedPrefix):
-		add(checkSample, StatusOK, "blocked %q by policy", sampleCommand)
 	default:
-		add(checkSample, StatusFail, "exit %d: %s", res.ExitCode, stderr)
+		status, detail := judge(res)
+		add(checkSample, status, "%s", detail)
 	}
+}
+
+// judgeExitCode is the Codex, pi and generic protocol: exit 0 allows, exit 2 blocks with the reason on stderr.
+func judgeExitCode(res HookResult) (Status, string) {
+	switch {
+	case res.ExitCode == hook.ExitAllow:
+		return StatusOK, sampleAllowed()
+	case res.ExitCode == hook.ExitBlock && strings.HasPrefix(res.Stderr, hook.BlockedPrefix):
+		return StatusOK, sampleBlocked()
+	default:
+		return StatusFail, sampleExitFailure(res)
+	}
+}
+
+// judgeClaude is the Claude Code protocol: exit 0 with no output allows, exit 0 with a JSON deny blocks.
+func judgeClaude(res HookResult) (Status, string) {
+	if res.ExitCode != hook.ExitAllow {
+		return StatusFail, sampleExitFailure(res)
+	}
+	if res.Stdout == "" {
+		return StatusOK, sampleAllowed()
+	}
+	reason, ok := hook.ClaudeDenyReason(res.Stdout)
+	switch {
+	case !ok:
+		return StatusFail, fmt.Sprintf("exit %d with output that is not a hook decision: %s", res.ExitCode, strings.TrimSpace(res.Stdout))
+	case strings.HasPrefix(reason, hook.BlockedPrefix):
+		return StatusOK, sampleBlocked()
+	default:
+		return StatusFail, reason
+	}
+}
+
+func sampleAllowed() string { return fmt.Sprintf("allowed %q", sampleCommand) }
+
+func sampleBlocked() string { return fmt.Sprintf("blocked %q by policy", sampleCommand) }
+
+func sampleExitFailure(res HookResult) string {
+	return fmt.Sprintf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 }

@@ -35,10 +35,12 @@ type Explanation struct {
 	Subject Subject
 	Source  string
 	Verdict Verdict
-	// Layer and Matched identify the allow entry or rule that allowed it, or the protected path that denied it; Reason explains a deny.
+	// Layer and Matched identify the allow entry or rule that allowed it, or the protected path that denied it; Reason is the specific cause of a deny.
 	Layer   policy.Layer
 	Matched string
 	Reason  string
+	// Advice is what the model should do instead; it is shared by many denials, so the hook prints each distinct advice once.
+	Advice string
 }
 
 type Decision struct {
@@ -69,5 +71,15 @@ func (x Explanation) Line(role string) string {
 		}
 		return line
 	}
-	return fmt.Sprintf("%s: role %s, %s %q: %s", x.Verdict, role, x.Subject, x.Source, x.Reason)
+	return fmt.Sprintf("%s: role %s, %s %q: %s", x.Verdict, role, x.Subject, x.Source, x.Message())
+}
+
+const adviceSeparator = ". "
+
+// Message is the cause followed by the advice, if any.
+func (x Explanation) Message() string {
+	if x.Advice == "" {
+		return x.Reason
+	}
+	return x.Reason + adviceSeparator + x.Advice
 }

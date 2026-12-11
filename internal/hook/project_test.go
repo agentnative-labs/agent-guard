@@ -67,10 +67,12 @@ func TestClaudeUntrustedRepoFileNote(t *testing.T) {
 	root, repoPath := demoProject(t, path, false)
 
 	code, out, errOut := runHook(payload(t, root, "./tool lint"), "claude")
-	lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
-	wantNote := "note: " + repoPath + " is not trusted, so its rules were not applied; ask the user to run agent-guard trust"
-	if code != hook.ExitBlock || out != "" || lines[len(lines)-1] != wantNote {
-		t.Errorf("exit %d stdout %q stderr %q", code, out, errOut)
+	want := "agent-guard: blocked for agent explorer (role readonly)\n" +
+		"- ./tool lint: \"./tool\" is not in this role's allowlist\n" +
+		"For reads, use an allowlisted read command; for file changes, delegate to a writer agent.\n" +
+		"note: " + repoPath + " is not trusted, so its rules were not applied; ask the user to run agent-guard trust"
+	if reason := claudeDeny(t, code, out, errOut); reason != want {
+		t.Errorf("reason\n%s\nwant\n%s", reason, want)
 	}
 
 	if code, out, errOut := runHook(payload(t, root, "ls"), "claude"); code != hook.ExitAllow || out != "" || errOut != "" {
@@ -84,9 +86,9 @@ func TestClaudeTrustedRepoFileApplies(t *testing.T) {
 	if code, out, errOut := runHook(payload(t, root, "./tool lint"), "claude"); code != hook.ExitAllow || out != "" || errOut != "" {
 		t.Errorf("exit %d stdout %q stderr %q", code, out, errOut)
 	}
-	code, _, errOut := runHook(payload(t, root, "rm x"), "claude")
-	if code != hook.ExitBlock || strings.Contains(errOut, "note:") {
-		t.Errorf("trusted file must not get the note: exit %d stderr %q", code, errOut)
+	code, out, errOut := runHook(payload(t, root, "rm x"), "claude")
+	if reason := claudeDeny(t, code, out, errOut); strings.Contains(reason, "note:") {
+		t.Errorf("trusted file must not get the note: %q", reason)
 	}
 }
 

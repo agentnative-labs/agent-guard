@@ -170,18 +170,35 @@ func TestDoctorPolicy(t *testing.T) {
 	}
 }
 
+// claudeDecision is the JSON decision the Claude Code hook writes on stdout.
+func claudeDecision(t *testing.T, decision, reason string) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data) + "\n"
+}
+
 func TestDoctorSampleDecision(t *testing.T) {
-	blocked := "\n" + hook.BlockedPrefix + " for agent main (role readonly)\n"
-	failure := "\n" + hook.FailurePrefix + ": boom\n"
+	blocked := hook.BlockedPrefix + " for agent main (role readonly)\n- true: cause"
+	failure := hook.FailurePrefix + ": boom"
 	tests := []struct {
 		name   string
 		res    harness.HookResult
 		status harness.Status
 	}{
 		{"allow", harness.HookResult{}, harness.StatusOK},
-		{"policy block", harness.HookResult{ExitCode: hook.ExitBlock, Stderr: blocked}, harness.StatusOK},
-		{"guard failure", harness.HookResult{ExitCode: hook.ExitBlock, Stderr: failure}, harness.StatusFail},
-		{"other exit", harness.HookResult{ExitCode: 1, Stderr: blocked}, harness.StatusFail},
+		{"policy deny", harness.HookResult{Stdout: claudeDecision(t, "deny", blocked)}, harness.StatusOK},
+		{"guard failure deny", harness.HookResult{Stdout: claudeDecision(t, "deny", failure)}, harness.StatusFail},
+		{"deny with an unknown reason", harness.HookResult{Stdout: claudeDecision(t, "deny", "something else")}, harness.StatusFail},
+		{"allow decision", harness.HookResult{Stdout: claudeDecision(t, "allow", blocked)}, harness.StatusFail},
+		{"stdout not a decision", harness.HookResult{Stdout: "hello\n"}, harness.StatusFail},
+		{"exit 2 with a blocked stderr", harness.HookResult{ExitCode: hook.ExitBlock, Stderr: blocked + "\n"}, harness.StatusFail},
+		{"exit 2 with a guard failure", harness.HookResult{ExitCode: hook.ExitBlock, Stderr: failure + "\n"}, harness.StatusFail},
+		{"other exit", harness.HookResult{ExitCode: 1, Stdout: claudeDecision(t, "deny", blocked)}, harness.StatusFail},
 		{"timeout", harness.HookResult{TimedOut: true}, harness.StatusFail},
 		{"cannot start", harness.HookResult{Err: errors.New("no sh")}, harness.StatusFail},
 	}
@@ -195,10 +212,9 @@ func TestDoctorSampleDecision(t *testing.T) {
 }
 
 func TestDoctorSampleDecisionUnknownDenialIsFailure(t *testing.T) {
-	const oldDenial = "agent-guard: blocked for agent x (role y)\n"
 	tests := []struct{ name, stderr string }{
 		{"wrapper fallback for a missing binary", fmt.Sprintf(missingFmt, bareLocation) + "\n"},
-		{"old denial prefix", "\n" + oldDenial},
+		{"exit code denial from a binary older than the JSON decision", "\n" + hook.BlockedPrefix + " for agent x (role y)\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

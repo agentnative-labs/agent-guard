@@ -22,7 +22,7 @@ var xargsLongValueOptions = []string{
 }
 
 // Commands whose operands are only checked on the command line; xargs would append unchecked ones from stdin.
-var xargsOperandCheckedCommands = map[string]bool{"sed": true, "awk": true, "curl": true}
+var xargsOperandCheckedCommands = map[string]bool{"sed": true, "awk": true, "curl": true, "node": true, "bash": true, "sh": true}
 
 // XargsInner returns the command that xargs runs. Strict mode accepts only the allowed options and reports
 // ok=false otherwise; lenient mode skips any option so deny lists can still see the inner command.

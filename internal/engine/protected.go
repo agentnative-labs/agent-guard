@@ -144,9 +144,10 @@ func (m *protectedMatcher) textDenials(raw string) []Explanation {
 
 func (m *protectedMatcher) denial(i int, source string) Explanation {
 	entry := m.targets[i].entry
+	cause, advice := reasonProtectedPath(entry)
 	return Explanation{
 		Subject: SubjectProtectedPath, Source: source, Verdict: VerdictDenied,
-		Layer: entry.Layer, Matched: entry.Text, Reason: reasonProtectedPath(entry),
+		Layer: entry.Layer, Matched: entry.Text, Reason: cause, Advice: advice,
 	}
 }
 

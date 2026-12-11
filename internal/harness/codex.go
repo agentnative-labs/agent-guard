@@ -92,7 +92,7 @@ func diagnoseCodex(env Env, f hookFile) []Check {
 	}
 	diagnosePolicy(env, checks.add)
 	if entry != nil {
-		diagnoseSample(env, entry.Command, hook.CodexSamplePayload, checks.add)
+		diagnoseSample(env, entry.Command, hook.CodexSamplePayload, judgeExitCode, checks.add)
 	}
 	checks.add(checkFailOpen, StatusWarn, "Codex lets the command run when the hook fails or times out; it has no fail-closed setting")
 	checks.add(checkTrust, StatusWarn, "the hook must be reviewed and trusted with /hooks in Codex; agent-guard cannot verify that")

@@ -181,7 +181,7 @@ func diagnosePi(env Env) []Check {
 	diagnosePolicy(env, checks.add)
 	if binary != "" {
 		command := strings.Join([]string{shellQuote(binary), hookSubcommand, hook.HarnessPi}, wordSeparator)
-		diagnoseSample(env, command, hook.PiSamplePayload, checks.add)
+		diagnoseSample(env, command, hook.PiSamplePayload, judgeExitCode, checks.add)
 	}
 	checks.add(checkLoaded, StatusWarn, "agent-guard cannot verify from outside that pi loaded the extension; %s after installing", piReloadNote)
 	return checks

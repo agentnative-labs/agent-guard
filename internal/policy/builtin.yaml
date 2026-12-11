@@ -35,6 +35,7 @@ roles:
       - hexdump
       - ps
       - grep
+      - shellcheck
     rules:
       git: read-only
       sed: print-only
@@ -46,6 +47,9 @@ roles:
       fd: no-exec
       rg: no-preprocessor
       file: no-compile
+      node: check-only
+      bash: syntax-only
+      sh: syntax-only
   writer:
     allow: ["*"]
   unrestricted:
