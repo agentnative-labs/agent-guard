@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -41,6 +42,7 @@ const (
 	ruleWidth      = 40
 	gutterSep      = "|"
 
+<<<<<<< HEAD
 	blankChars    = " \t"
 	commentMarker = "#"
 	doubleQuote   = '"'
@@ -49,6 +51,23 @@ const (
 
 	initHint = "It is not applied yet: after editing it, run agent-guard trust yourself in a terminal to review and approve it."
 
+||||||| parent of 931b09e (feat: show trust status styling for repo file in check output)
+=======
+	blankChars    = " \t"
+	commentMarker = "#"
+	doubleQuote   = '"'
+	singleQuote   = '\''
+	escapeRune    = '\\'
+
+	// Line breaks YAML recognizes besides \n.
+	carriageReturn     = '\r'
+	nextLine           = '\u0085'
+	lineSeparator      = rune(0x2028)
+	paragraphSeparator = rune(0x2029)
+
+	initHint = "It is not applied yet: after editing it, run agent-guard trust yourself in a terminal to review and approve it."
+
+>>>>>>> 931b09e (feat: show trust status styling for repo file in check output)
 	projectFileMode os.FileMode = 0o644
 )
 
@@ -159,7 +178,7 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	out := newPrinter(stdout)
-	printTrustReview(out, escapeControl(proj.Key), escapeControl(repo.Path), repo.SHA256, escapeControl(string(repo.Data)))
+	printTrustReview(out, escapeControl(proj.Key), escapeControl(repo.Path), repo.SHA256, repo.Data)
 	if code := askYes(cmdTrust, stdin, out, stderr, trustPrompt, "not trusted"); code != ExitOK {
 		return code
 	}
@@ -179,6 +198,7 @@ func runTrust(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+<<<<<<< HEAD
 // printTrustReview shows the header and the escaped file; styling only wraps whole lines of the already escaped text.
 func printTrustReview(out *ui.Printer, project, file, sum, escaped string) {
 	header := func(key, value string) {
@@ -187,11 +207,33 @@ func printTrustReview(out *ui.Printer, project, file, sum, escaped string) {
 	header("project:", project)
 	header("file:", file)
 	header("sha256:", sum)
+||||||| parent of 931b09e (feat: show trust status styling for repo file in check output)
+// printTrustReview shows the header and the escaped file; only the gutter and rules are styled, never the content.
+func printTrustReview(out *ui.Printer, project, file, sum, escaped string) {
+	out.Printf("%-*s %s\n", reviewKeyWidth, "project:", project)
+	out.Printf("%-*s %s\n", reviewKeyWidth, "file:", file)
+	out.Printf("%-*s %s\n", reviewKeyWidth, "sha256:", sum)
+=======
+// printTrustReview shows the header and the escaped file; styling only wraps whole lines of the already escaped text.
+func printTrustReview(out *ui.Printer, project, file, sum string, raw []byte) {
+	header := func(key, value string) {
+		out.Printf("%s%s %s\n", out.Muted(key), strings.Repeat(" ", reviewKeyWidth-len(key)), out.Emph(value))
+	}
+	header("project:", project)
+	header("file:", file)
+	header("sha256:", sum)
+>>>>>>> 931b09e (feat: show trust status styling for repo file in check output)
 	out.Blank()
 	rule := out.Muted(strings.Repeat(ruleChar, ruleWidth))
+	escaped := escapeControl(string(raw))
 	lines := strings.Split(strings.TrimSuffix(escaped, lineEnd), lineEnd)
 	gutter := len(strconv.Itoa(len(lines)))
+<<<<<<< HEAD
 	dim := commentsAreSafeToDim(escaped)
+||||||| parent of 931b09e (feat: show trust status styling for repo file in check output)
+=======
+	dim := commentsAreSafeToDim(raw, escaped)
+>>>>>>> 931b09e (feat: show trust status styling for repo file in check output)
 	out.Printf("%s\n", rule)
 	for i, line := range lines {
 		if dim && isCommentLine(line) {
@@ -202,6 +244,7 @@ func printTrustReview(out *ui.Printer, project, file, sum, escaped string) {
 	out.Printf("%s\n", rule)
 }
 
+<<<<<<< HEAD
 func isCommentLine(line string) bool {
 	return strings.HasPrefix(strings.TrimLeft(line, blankChars), commentMarker)
 }
@@ -263,6 +306,85 @@ func quoteClosesOnLine(n *yaml.Node, src []string, quote rune) bool {
 	return false
 }
 
+||||||| parent of 931b09e (feat: show trust status styling for repo file in check output)
+=======
+func isCommentLine(line string) bool {
+	return strings.HasPrefix(strings.TrimLeft(line, blankChars), commentMarker)
+}
+
+// commentsAreSafeToDim reports whether every line starting with # is a YAML comment. Inside a block scalar or a quoted scalar that spans lines such a line is content that takes effect, so dimming it would hide what the file does; anything not provably free of those constructs, including unparsable text, answers false.
+// Only when escaping changed nothing are the displayed lines the lines YAML parses: an escaped line break would merge a comment with the content after it.
+func commentsAreSafeToDim(raw []byte, escaped string) bool {
+	if string(raw) != escaped || bytes.ContainsFunc(raw, isOtherYAMLBreak) {
+		return false
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	src := strings.Split(escaped, lineEnd)
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		if err != nil || hasUnsafeNode(&doc, src) {
+			return false
+		}
+	}
+}
+
+func isOtherYAMLBreak(r rune) bool {
+	switch r {
+	case carriageReturn, nextLine, lineSeparator, paragraphSeparator:
+		return true
+	}
+	return false
+}
+
+// hasUnsafeNode also rejects tags, anchors and aliases: a tag may contain a quote, and without them a quoted scalar starts exactly at its node position.
+func hasUnsafeNode(n *yaml.Node, src []string) bool {
+	if n.Style&yaml.TaggedStyle != 0 || n.Anchor != "" || n.Kind == yaml.AliasNode {
+		return true
+	}
+	if n.Kind == yaml.ScalarNode {
+		switch {
+		case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+			return true
+		case n.Style&yaml.DoubleQuotedStyle != 0:
+			return !quoteClosesOnLine(n, src, doubleQuote)
+		case n.Style&yaml.SingleQuotedStyle != 0:
+			return !quoteClosesOnLine(n, src, singleQuote)
+		}
+	}
+	return slices.ContainsFunc(n.Content, func(c *yaml.Node) bool { return hasUnsafeNode(c, src) })
+}
+
+// quoteClosesOnLine requires the opening quote exactly at the node position and its closing quote on the same line; any doubt answers false.
+func quoteClosesOnLine(n *yaml.Node, src []string, quote rune) bool {
+	if n.Line < 1 || n.Line > len(src) || n.Column < 1 {
+		return false
+	}
+	runes := []rune(src[n.Line-1])
+	if n.Column > len(runes) {
+		return false
+	}
+	rest := runes[n.Column-1:]
+	if rest[0] != quote {
+		return false
+	}
+	for i := 1; i < len(rest); i++ {
+		switch {
+		case quote == doubleQuote && rest[i] == escapeRune:
+			i++
+		case rest[i] == quote && quote == singleQuote && i+1 < len(rest) && rest[i+1] == singleQuote:
+			i++
+		case rest[i] == quote:
+			return true
+		}
+	}
+	return false
+}
+
+>>>>>>> 931b09e (feat: show trust status styling for repo file in check output)
 func runUntrust(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	dir, ok := dirArg(cmdUntrust, args, stderr)
 	if !ok {

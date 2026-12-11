@@ -16,9 +16,19 @@ func SetHarnessEnv(t *testing.T, env harness.Env) {
 	t.Cleanup(func() { newHarnessEnv = orig })
 }
 
+<<<<<<< HEAD
 // CommentsAreSafeToDim exposes the trust listing's comment dimming decision.
 func CommentsAreSafeToDim(escaped string) bool { return commentsAreSafeToDim(escaped) }
 
+||||||| parent of 931b09e (feat: show trust status styling for repo file in check output)
+=======
+// CommentsAreSafeToDim exposes the trust listing's comment dimming decision.
+func CommentsAreSafeToDim(raw []byte, escaped string) bool { return commentsAreSafeToDim(raw, escaped) }
+
+// EscapeControl exposes the escaping the trust listing applies to the file.
+func EscapeControl(s string) string { return escapeControl(s) }
+
+>>>>>>> 931b09e (feat: show trust status styling for repo file in check output)
 // SetColor forces the color decision of every writer for the duration of the test.
 func SetColor(t *testing.T, enabled bool) {
 	t.Helper()
