@@ -93,13 +93,7 @@ func withAgent(selected []harness.Harness, agent string, stderr io.Writer) ([]ha
 	out := make([]harness.Harness, len(selected))
 	for i, h := range selected {
 		if h.WithAgent == nil {
-<<<<<<< HEAD
-			errorf(stderr, "%s: %s: --%s ignored, %s has its own agent identity\n", cmdInstall, h.Name, flagAgent, h.Name)
-||||||| parent of 931b09e (feat: show trust status styling for repo file in check output)
-			printf(stderr, "%s: %s: --%s ignored, %s has its own agent identity\n", cmdInstall, h.Name, flagAgent, h.Name)
-=======
 			warn.Printf("%s\n", warn.Warning(fmt.Sprintf("%s: %s: --%s ignored, %s has its own agent identity", cmdInstall, h.Name, flagAgent, h.Name)))
->>>>>>> 931b09e (feat: show trust status styling for repo file in check output)
 			out[i] = h
 			continue
 		}
