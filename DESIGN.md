@@ -65,7 +65,7 @@ Without `--harness`, `install`, `uninstall` and `doctor` process only detected h
 
 - A command is allowed only if every simple command in its syntax tree is allowed (each pipeline stage, each list element, each `bash -c` or `sh -c` payload, nested at most four levels). `zsh -c` payloads are not re-parsed; `zsh` is an ordinary command that a restricted role must allow explicitly.
 - Constructs the engine cannot analyse safely are denied for restricted roles: command or process substitution, output redirection other than to `/dev/null` or a file descriptor, arithmetic and test constructs (`(( ))`, `$(( ))`, `let`, `[[ ]]`), extended globs, function definitions, and an environment assignment prefix (`A=1 cmd`) unless every variable is in a small safe list (`LANG`, `LANGUAGE`, `TZ`, `NO_COLOR`, `TERM`, `COLUMNS`, `LINES`, and any `LC_*`). A command name built by an expansion is denied as well.
-- Argument-aware rules for commands that are only safe in some forms, all in the built-in `readonly` role: `sed` (print scripts only, no `-i`), `awk` (no `system()`, no output redirection or pipes, only `-F`/`-v`), `xargs` (allowed options only; the inner command is checked by the same rules; never `sed`/`awk` because operands come unchecked from stdin), `git` (read-only subcommands, no `--output`), `uniq` (stdin only), `sort` (no `-o`, `--output`, `--compress-program`), `yq` (no `-i`, `-s`), `fd` (no `-x`), `rg` (no `--pre`), `file` (no `-C`). Rules reject non-literal arguments (any expansion, and brace expansion) and unquoted globs in file operands where an expansion could become a flag.
+- Argument-aware rules for commands that are only safe in some forms, all in the built-in `readonly` role: `sed` (print scripts only, no `-i`), `awk` (no `system()`, no output redirection or pipes, only `-F`/`-v`), `xargs` (allowed options only; the inner command is checked by the same rules; never `sed`/`awk` because operands come unchecked from stdin), `git` (read-only subcommands, no `--output`), `uniq` (stdin only), `sort` (no `-o`, `--output`, `--compress-program`), `yq` (no `-i`, `-s`), `fd` (no `-x`), `rg` (no `--pre`), `file` (no `-C`). One more rule is opt-in and not in `readonly`: `curl` (`fetch-only`, an allowlist of read options, URLs only with an explicit `http://` or `https://` scheme and without braces or brackets, `GET`/`HEAD` only, no output files, uploads or request bodies; like `sed`/`awk` it is refused under `xargs`). Rules reject non-literal arguments (any expansion, and brace expansion) and unquoted globs in file operands where an expansion could become a flag.
 - An explicit allow entry for a rule-governed command wins over its rule.
 - A parse error denies for restricted roles and allows for unrestricted ones.
 - Every deny carries a model-readable reason, so the agent can fix the command or delegate instead of assuming the whole tool is banned.
@@ -105,8 +105,12 @@ roles:                  # extend the built-in roles or define new ones
       - cat .env
   writer:
     allow: ["*"]
+  researcher:
+    extends: readonly
+    allow: [curl]
 
 agents:
+  researcher: researcher
   architect: readonly
   explorer: readonly
   reviewer: readonly
@@ -119,6 +123,8 @@ projects:               # personal per-project entries, trusted because the user
       readonly:
         allow: ["./scripts/lint"]
 ```
+
+Global roles may use `extends: ROLE`, with the same semantics and implementation as `extends` in `define_roles`: inheritance is resolved after all layers merge, so the child gets its parent's final entries and rules, each keeping its original layer. `extends` is accepted only where a role is first defined: a role that already exists in a lower layer cannot be re-parented. The parent must be defined in the same file or a lower layer, and cycles are an error.
 
 Allow and deny entries match on parsed argv as token prefixes (`git diff` matches `git diff --stat`, not `git difftool`). `*` means any command. A role with an allow `*` is unrestricted.
 

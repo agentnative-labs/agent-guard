@@ -16,10 +16,12 @@ type File struct {
 	Projects    map[string]ProjectLayer `yaml:"projects"`
 }
 
+// Role extends an existing role or, with Extends, defines a new one that inherits from another.
 type Role struct {
-	Allow []string          `yaml:"allow"`
-	Deny  []string          `yaml:"deny"`
-	Rules map[string]string `yaml:"rules"`
+	Extends string            `yaml:"extends"`
+	Allow   []string          `yaml:"allow"`
+	Deny    []string          `yaml:"deny"`
+	Rules   map[string]string `yaml:"rules"`
 }
 
 // ProjectLayer is the schema shared by a repository file and a `projects:` entry of the global policy.

@@ -109,7 +109,7 @@ func Merge(sources ...Source) (*Policy, error) {
 		if err := validateFile(s.File); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Layer, err)
 		}
-		if err := p.apply(s); err != nil {
+		if err := p.apply(s, parents); err != nil {
 			return nil, fmt.Errorf("%s: %w", s.Layer, err)
 		}
 		if err := validateProjectEntries(sources[:i+1]); err != nil {
@@ -128,7 +128,10 @@ func Merge(sources ...Source) (*Policy, error) {
 	return p, nil
 }
 
-func (p *Policy) apply(s Source) error {
+func (p *Policy) apply(s Source, parents map[string]string) error {
+	if err := p.checkFileExtends(s.File.Roles); err != nil {
+		return err
+	}
 	if s.File.DefaultRole != "" {
 		p.DefaultRole = s.File.DefaultRole
 	}
@@ -148,6 +151,9 @@ func (p *Policy) apply(s Source) error {
 		if err := extendRole(resolved, role, s.Layer); err != nil {
 			return fmt.Errorf("role %q: %w", name, err)
 		}
+		if role.Extends != "" {
+			parents[name] = role.Extends
+		}
 	}
 	for agent, role := range s.File.Agents {
 		p.Agents[agent] = role
@@ -157,17 +163,21 @@ func (p *Policy) apply(s Source) error {
 
 // applyProject adds a project layer. Every role it names must be visible: defined by a lower layer or by its own define_roles.
 func (p *Policy) applyProject(l ProjectLayer, layer Layer, parents map[string]string) error {
+	local := map[string]string{}
+	for name, def := range l.DefineRoles {
+		if def.Extends != "" {
+			local[name] = def.Extends
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(l.DefineRoles)) {
-		def := l.DefineRoles[name]
 		if _, ok := p.Roles[name]; ok {
 			return fmt.Errorf("define_roles: %q is already a defined role", name)
 		}
-		_, ownRole := l.DefineRoles[def.Extends]
-		if _, visible := p.Roles[def.Extends]; def.Extends != "" && !visible && !ownRole {
-			return fmt.Errorf("define_roles: %q extends undefined role %q", name, def.Extends)
+		if err := checkParent(p, name, l.DefineRoles[name].Extends, l.DefineRoles); err != nil {
+			return fmt.Errorf("define_roles: %w", err)
 		}
-		if err := checkExtendsCycle(l.DefineRoles, name); err != nil {
-			return err
+		if err := checkExtendsCycle(local, name); err != nil {
+			return fmt.Errorf("define_roles: %w", err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(l.DefineRoles)) {
@@ -199,17 +209,59 @@ func (p *Policy) applyProject(l ProjectLayer, layer Layer, parents map[string]st
 	return nil
 }
 
-// checkExtendsCycle follows extends within one layer; lower layers cannot extend roles defined later, so cycles stay inside a layer.
-func checkExtendsCycle(defs map[string]DefinedRole, start string) error {
-	cur := start
-	for range len(defs) {
-		next := defs[cur].Extends
-		if _, ok := defs[next]; !ok {
+// checkFileExtends validates the roles of a File layer that use extends.
+func (p *Policy) checkFileExtends(roles map[string]Role) error {
+	local := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		parent := roles[name].Extends
+		if parent == "" {
+			continue
+		}
+		if _, exists := p.Roles[name]; exists {
+			return fmt.Errorf("role %q already exists, an existing role cannot be re-parented with extends", name)
+		}
+		if err := checkParent(p, name, parent, roles); err != nil {
+			return err
+		}
+		local[name] = parent
+	}
+	for _, name := range slices.Sorted(maps.Keys(local)) {
+		if err := checkExtendsCycle(local, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkParent requires the parent to be defined by a lower layer or by the same layer (own).
+func checkParent[V any](p *Policy, name, parent string, own map[string]V) error {
+	if parent == "" {
+		return nil
+	}
+	_, inLayer := own[parent]
+	_, lower := p.Roles[parent]
+	if !inLayer && !lower {
+		return fmt.Errorf("%q extends undefined role %q", name, parent)
+	}
+	return nil
+}
+
+// checkExtendsCycle follows extends within one layer (local maps child to parent); lower layers cannot extend roles defined later, so cycles stay inside a layer.
+func checkExtendsCycle(local map[string]string, start string) error {
+	path := []string{start}
+	seen := map[string]bool{start: true}
+	for cur := start; ; {
+		next, ok := local[cur]
+		if !ok {
 			return nil
 		}
+		path = append(path, next)
+		if seen[next] {
+			return fmt.Errorf("%q is part of an extends cycle: %s", start, strings.Join(path, " -> "))
+		}
+		seen[next] = true
 		cur = next
 	}
-	return fmt.Errorf("define_roles: %q is part of an extends cycle", start)
 }
 
 // inherit runs after all layers so a child gets its parent's final entries and rules, each keeping its own layer.

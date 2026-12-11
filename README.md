@@ -112,9 +112,14 @@ roles:
       - make test
     deny:
       - cat .env
+  researcher:
+    extends: readonly
+    rules:
+      curl: fetch-only
 
 # Map agent names (the harness's agent type) to roles.
 agents:
+  researcher: researcher
   architect: readonly
   explorer: readonly
   reviewer: readonly
@@ -129,6 +134,10 @@ projects:
         allow:
           - ./scripts/lint
 ```
+
+A role defined with `extends` (here `researcher`) inherits the final allow entries, deny entries and rules of its parent, including anything later layers add to the parent, and then adds its own. `extends` is accepted only where a role is first defined, so it cannot re-parent a built-in role.
+
+A role maps a command to a rule under `rules:`. The rule names are `read-only` (git), `print-only` (sed), `no-exec-no-redirect` (awk), `inner-command-checked` (xargs), `stdin-only` (uniq), `no-output-file` (sort), `no-inplace` (yq), `no-exec` (fd), `no-preprocessor` (rg), `no-compile` (file) and `fetch-only` (curl). `fetch-only` is opt-in and not part of the built-in `readonly` role: it limits curl to read-only HTTP(S) fetches from an allowlist of options, so network access stays your decision. URLs must be written with an explicit `http://` or `https://` scheme and without braces or brackets. An explicit allow entry for a command still wins over its rule.
 
 `deny_always` is a floor that applies to every role, including `unrestricted`. It is checked first, it matches `git` with its global options skipped (`git -C x push` matches `git push`), it also checks the command run by `xargs`, and it can only be set in the built-in and global policies, never by a project.
 
@@ -277,6 +286,8 @@ untrust [DIR]                               remove the approvals of the project'
 - The OpenCode export is lossy: it never allows more than the engine does, but restricted roles lose some commands that patterns cannot express, and unrestricted roles get only the literal `deny_always` patterns as a best-effort floor that quoting or wrappers can get around.
 - Codex CLI runs the command when its hook fails or times out, so there agent-guard fails open. Codex also only runs a hook after you trust it with `/hooks`.
 - Not yet verified against the real tools: the Codex hook payload shape and the effect of exit 2 in a real session, whether OpenCode matches whole command strings or each command of a pipeline, and the pi extension inside a real pi session.
+- curl reads `~/.curlrc` by itself unless `-q` is given as the first option, so options set there (such as an output file) are not seen by the `fetch-only` rule.
+- With `-L`, curl itself may follow a redirect to FTP, which the `fetch-only` rule cannot see.
 - Gemini CLI is not implemented.
 - Repository policy has no monorepo subdirectory scoping.
 

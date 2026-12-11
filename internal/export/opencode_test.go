@@ -400,6 +400,32 @@ agents:
 	}
 }
 
+func TestExtendedRoleExportsInheritedEntries(t *testing.T) {
+	const global = `version: 1
+roles:
+  researcher:
+    extends: readonly
+    allow: [curl]
+    deny: [cat .env]
+agents:
+  researcher: researcher
+`
+	cfg, _ := export.OpenCode(mergeLayers(t, global))
+	agent := cfg.Agents["researcher"].Permissions
+	for _, want := range []string{"ls *", "curl *"} {
+		if !hasRule(agent, want, export.EffectAllow) {
+			t.Errorf("missing allow %q in %+v", want, agent)
+		}
+	}
+	if !hasRule(agent, envFileDeny+" *", export.EffectDeny) {
+		t.Errorf("own deny missing in %+v", agent)
+	}
+	rules := rulesFor(cfg, "researcher")
+	if !modelAllows(rules, "git status") || modelAllows(rules, "git push") || modelAllows(rules, "rm x") {
+		t.Errorf("inherited rule-governed entries not exported: %+v", rules)
+	}
+}
+
 func TestProjectLayerAllow(t *testing.T) {
 	layer := policy.Source{Layer: policy.LayerProjectEntry, Project: policy.ProjectLayer{
 		Roles: map[string]policy.ProjectRole{readonlyRole: {Allow: []string{devEntry, "make check"}}},
@@ -443,6 +469,26 @@ func TestSkippedRulesAreReportedOnce(t *testing.T) {
 		return strings.HasPrefix(n, "agent "+readonlyAgent+": role "+readonlyRole+", ") && strings.Contains(n, " rules, skipped ")
 	}) {
 		t.Errorf("no summary line in %q", notes)
+	}
+}
+
+func TestFetchOnlyRuleIsSkipped(t *testing.T) {
+	policyYAML := `version: 1
+roles:
+  researcher:
+    extends: readonly
+    rules:
+      curl: fetch-only
+agents:
+  researcher: researcher
+`
+	cfg, notes := export.OpenCode(mergeLayers(t, policyYAML))
+	if modelAllows(rulesFor(cfg, "researcher"), "curl https://example.com") {
+		t.Errorf("fetch-only must not be exported: %+v", rulesFor(cfg, "researcher"))
+	}
+	want := "agent researcher: skipped curl: cannot be expressed as an OpenCode pattern"
+	if !slices.Contains(notes, want) {
+		t.Errorf("notes %q lack %q", notes, want)
 	}
 }
 

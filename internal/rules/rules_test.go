@@ -1,6 +1,7 @@
 package rules_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/semiherdogan/agent-guard/internal/rules"
@@ -103,6 +104,8 @@ func TestInnerCommandChecked(t *testing.T) {
 		{"xargs rm", false},
 		{"xargs sed -n 1p", false},
 		{"xargs awk '{print}'", false},
+		{"xargs curl", false},
+		{"xargs -n1 curl -s", false},
 		{"xargs -p wc", false},
 		{"xargs --max-args=1 wc", false},
 		{"xargs -0r wc", false},
@@ -284,6 +287,176 @@ func TestDeniedFlagRules(t *testing.T) {
 		{"rg --files foo", true},
 		{"rg $F", false},
 	})
+}
+
+func TestFetchOnly(t *testing.T) {
+	check(t, rules.FetchOnly, []row{
+		{"curl https://example.com", true},
+		{"curl example.com/path", false},
+		{"curl localhost:8080/x", false},
+		{"curl HTTPS://example.com", true},
+		{"curl 'HTTPS://EXAMPLE.com/x?a=b&c=d'", true},
+		{"curl http://localhost:8080/x", true},
+		{"curl https://user:pass@example.com/x", true},
+		{"curl -b 'a=b; c=d' https://example.com", true},
+		{"curl -sSL https://example.com", true},
+		{"curl -s -S -L -f --fail-with-body -i -I -v -k -4 -6 --compressed -N -g -G https://example.com", true},
+		{"curl --http1.1 --http2 --tlsv1.2 --tlsv1.3 -# --progress-bar --no-progress-meter -q --disable --path-as-is https://example.com", true},
+		{"curl -H 'Accept: application/json' https://example.com", true},
+		{"curl -HAccept:x https://example.com", true},
+		{"curl -sH 'Accept: x' https://example.com", true},
+		{"curl -A agent -e https://ref -b 'a=b' -u user:pass https://example.com", true},
+		{"curl -m 5 --connect-timeout 3 --retry 2 --retry-delay 1 --retry-max-time 9 --max-redirs 3 https://example.com", true},
+		{"curl --max-filesize 100 --limit-rate 1k -x http://proxy:3128 -r 0-99 -z 'Jan 1' https://example.com", true},
+		{"curl --resolve h:443:127.0.0.1 --connect-to a:1:b:2 --cacert ca.pem https://example.com", true},
+		{"curl --url https://example.com", true},
+		{"curl -w '%{http_code}' https://example.com", true},
+		{"curl -X GET https://example.com", true},
+		{"curl -X get https://example.com", true},
+		{"curl -XHEAD https://example.com", true},
+		{"curl --request head https://example.com", true},
+		{"curl -sSXGET https://example.com", true},
+		{"curl https://a.example https://b.example", true},
+		{"curl 'https://example.com/a?u=ftp://x'", true},
+		{"curl https://example.com -s", true},
+
+		{"curl", false},
+		{"curl -sS", false},
+		{"curl -o out https://example.com", false},
+		{"curl --output out https://example.com", false},
+		{"curl -sSo out https://example.com", false},
+		{"curl -oout https://example.com", false},
+		{"curl -O https://example.com/f", false},
+		{"curl --remote-name https://example.com/f", false},
+		{"curl --remote-name-all https://example.com/f", false},
+		{"curl --output-dir d https://example.com", false},
+		{"curl -J https://example.com", false},
+		{"curl -D h https://example.com", false},
+		{"curl --dump-header h https://example.com", false},
+		{"curl -c jar https://example.com", false},
+		{"curl --cookie-jar jar https://example.com", false},
+		{"curl --trace t https://example.com", false},
+		{"curl --trace-ascii t https://example.com", false},
+		{"curl --stderr e https://example.com", false},
+		{"curl --libcurl c.c https://example.com", false},
+		{"curl --etag-save e https://example.com", false},
+		{"curl --hsts h https://example.com", false},
+		{"curl --alt-svc a https://example.com", false},
+		{"curl -T f https://example.com", false},
+		{"curl --upload-file f https://example.com", false},
+		{"curl -d a=b https://example.com", false},
+		{"curl --data a=b https://example.com", false},
+		{"curl --data-raw a=b https://example.com", false},
+		{"curl --data-binary @f https://example.com", false},
+		{"curl --data-urlencode a=b https://example.com", false},
+		{"curl --json '{}' https://example.com", false},
+		{"curl -F a=b https://example.com", false},
+		{"curl --form a=b https://example.com", false},
+		{"curl --form-string a=b https://example.com", false},
+		{"curl -K cfg https://example.com", false},
+		{"curl --config cfg https://example.com", false},
+		{"curl --unix-socket s https://example.com", false},
+		{"curl --abstract-unix-socket s https://example.com", false},
+		{"curl --proto =all https://example.com", false},
+		{"curl --proto-redir =all https://example.com", false},
+		{"curl --proto-default ftp example.com", false},
+		{"curl https://a.example --next https://b.example", false},
+		{"curl -: https://example.com", false},
+		{"curl --engine e https://example.com", false},
+		{"curl --netrc-file n https://example.com", false},
+		{"curl -sS -Z https://example.com", false},
+		{"curl --silen https://example.com", false},
+		{"curl --header=x https://example.com", false},
+		{"curl --max-time=5 https://example.com", false},
+		{"curl -- https://example.com", false},
+		{"curl -H", false},
+		{"curl -sH", false},
+		{"curl --header", false},
+		{"curl --url", false},
+		{"curl -X POST https://example.com", false},
+		{"curl -XPOST https://example.com", false},
+		{"curl --request DELETE https://example.com", false},
+		{"curl -X GETX https://example.com", false},
+		{"curl -w '%output{out}' https://example.com", false},
+		{"curl -w 'a%output{out}' https://example.com", false},
+		{"curl -w @fmt https://example.com", false},
+		{"curl --write-out @fmt https://example.com", false},
+		{"curl file:///etc/passwd", false},
+		{"curl FILE:///etc/passwd", false},
+		{"curl file:/etc/passwd", false},
+		{"curl ftp://example.com/f", false},
+		{"curl gopher://example.com", false},
+		{"curl dict://example.com/d:x", false},
+		{"curl telnet://example.com", false},
+		{"curl scp://example.com/f", false},
+		{"curl --url file:///etc/passwd", false},
+		{"curl https://example.com file:///etc/passwd", false},
+		{"curl $URL", false},
+		{`curl "$URL"`, false},
+		{"curl https://example.com/*", false},
+		{"curl https://example.com/?x", false},
+		{"curl -H $H https://example.com", false},
+	})
+}
+
+func TestFetchOnlyReasonsAreActionable(t *testing.T) {
+	for line, want := range map[string][]string{
+		"curl -o out https://example.com":   {"-o", "read-only HTTP(S)", "pipe"},
+		"curl -sSo out https://example.com": {"-o", "pipe"},
+		"curl -d a=b https://example.com":   {"-d", "no uploads or request bodies"},
+		"curl -X POST https://example.com":  {"POST", "only read methods"},
+		"curl file:///etc/passwd":           {"explicit http:// or https:// scheme"},
+	} {
+		_, reason := run(t, rules.FetchOnly, line, nil)
+		for _, w := range want {
+			if !strings.Contains(reason, w) {
+				t.Errorf("%q: reason %q lacks %q", line, reason, w)
+			}
+		}
+	}
+}
+
+func TestFetchOnlyURLAndValueChecks(t *testing.T) {
+	const (
+		scheme = "explicit http:// or https:// scheme"
+		glob   = "braces and brackets are not allowed"
+		chars  = "whitespace or control characters"
+		header = "--header values starting with @"
+		cookie = "--cookie values without ="
+	)
+	for line, want := range map[string]string{
+		"curl example.com":         scheme,
+		"curl localhost:8080/x":    scheme,
+		"curl ftp.example.com/f":   scheme,
+		"curl dict.x:6379/SET:k:v": scheme,
+		"curl --resolve dict.x:6379:127.0.0.1 dict.x:6379/SET:k:v": scheme,
+		"curl user:pass@example.com":                               scheme,
+		"curl file:/etc/passwd":                                    scheme,
+		"curl file:///etc/passwd":                                  scheme,
+		"curl --url @-":                                            scheme,
+		"curl --url @urls.txt":                                     scheme,
+		"curl @-":                                                  scheme,
+		"curl -":                                                   scheme,
+		"curl ''":                                                  scheme,
+		"curl 'fil{e}:/etc/passwd'":                                glob,
+		"curl '{file,x}:/etc/passwd'":                              glob,
+		"curl 'f[i-i]le:/etc/passwd'":                              glob,
+		"curl 'https://example.com/{a,b}'":                         glob,
+		"curl 'https://example.com/[1-3]'":                         glob,
+		"curl 'http://[::1]:8080/'":                                glob,
+		"curl 'https://example.com/a b'":                           chars,
+		"curl -H @file https://example.com":                        header,
+		"curl -H @- https://example.com":                           header,
+		"curl -sH@file https://example.com":                        header,
+		"curl --header @file https://example.com":                  header,
+		"curl -b cookies.txt https://example.com":                  cookie,
+		"curl --cookie jar https://example.com":                    cookie,
+	} {
+		ok, reason := run(t, rules.FetchOnly, line, nil)
+		if ok || !strings.Contains(reason, want) {
+			t.Errorf("%q: ok=%v reason %q lacks %q", line, ok, reason, want)
+		}
+	}
 }
 
 func TestRegistry(t *testing.T) {

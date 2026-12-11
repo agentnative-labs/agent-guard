@@ -19,9 +19,16 @@ default_role: unrestricted
 #       - make test
 #     deny:
 #       - cat .env
+## A new role with extends inherits the parent's allow entries, deny entries and rules, then adds its own. The parent must be defined in this file or a lower layer.
+#   researcher:
+#     extends: readonly
+## The fetch-only rule limits curl to read-only HTTP(S) fetches: no output files, no uploads or request bodies.
+#     rules:
+#       curl: fetch-only
 
 ## Map agent names (the harness's agent_type) to roles; other sessions use default_role.
 # agents:
+#   researcher: researcher
 #   architect: readonly
 #   explorer: readonly
 #   reviewer: readonly
