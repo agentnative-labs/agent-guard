@@ -222,7 +222,7 @@ cases:
   - {command: "BASH_ENV=/dev/stdin bash -c ls", agent: explorer, expect: deny}
   - {command: "LC_ALL=C sort f", agent: explorer, expect: allow}
   - {command: "TZ=UTC date", agent: explorer, expect: allow}
-  - {command: "x=1", agent: explorer, expect: allow}
+  - {command: "x=1", agent: explorer, expect: deny}
   # Was allow before: VAR is outside the safe prefix set
   - {command: "VAR=1 rg x", agent: explorer, expect: deny}
   - {command: "GIT_EXTERNAL_DIFF='cmd' git diff", agent: implementer, expect: allow}
@@ -305,3 +305,64 @@ cases:
   - {command: "du --files0-from=~/.ssh/known_hosts", agent: explorer, expect: deny}
   - {command: "du -sh . > sizes.txt", agent: explorer, expect: deny}
   - {command: "du -sh $(echo .)", agent: explorer, expect: deny}
+  # Standalone assignments, loop variables and printf -v outside the safe list
+  - {command: "PATH=/tmp/x; ls", agent: explorer, expect: deny}
+  - {command: "HOME=/tmp/x; ls", agent: explorer, expect: deny}
+  - {command: "x=1; echo $x", agent: explorer, expect: deny}
+  - {command: "PATH+=:/tmp/x; ls", agent: explorer, expect: deny}
+  - {command: "path=(/tmp/x); ls", agent: explorer, expect: deny}
+  - {command: "IFS=,; ls", agent: explorer, expect: deny}
+  - {command: "ls; PATH=/tmp/x", agent: explorer, expect: deny}
+  - {command: "bash -c 'PATH=/tmp/x; ls'", agent: explorer, expect: deny}
+  - {command: "printf -v PATH /tmp/x; ls", agent: explorer, expect: deny}
+  - {command: "printf -vPATH /tmp/x", agent: explorer, expect: deny}
+  - {command: "printf -v x y", agent: explorer, expect: deny}
+  - {command: "echo a | xargs printf '%s\\n'", agent: explorer, expect: deny}
+  - {command: "LC_ALL=C; sort f", agent: explorer, expect: allow}
+  - {command: "TZ=UTC; date", agent: explorer, expect: allow}
+  - {command: "printf '%s\\n' a b", agent: explorer, expect: allow}
+  - {command: "printf '%s\\n' -v", agent: explorer, expect: allow}
+  - {command: "printf -- '-v'", agent: explorer, expect: allow}
+  # Named fd redirects, assigning expansions and printf options; the forms the OpenCode export allows are in engine_test.go
+  - {command: "ls {HOME}>/dev/null", agent: explorer, expect: deny}
+  - {command: "bash -c 'echo ${X:=v}'", agent: explorer, expect: deny}
+  - {command: "printf ?v PATH /tmp/x", agent: explorer, expect: deny}
+  - {command: "printf [-]v PATH /tmp/x", agent: explorer, expect: deny}
+  - {command: "printf -:v PATH /tmp/x", agent: explorer, expect: deny}
+  - {command: "printf -v PATH /tmp/x", agent: explorer, expect: deny}
+  - {command: "printf -vPATH x", agent: explorer, expect: deny}
+  - {command: "printf -x", agent: explorer, expect: deny}
+  - {command: "printf \"$fmt\" a", agent: explorer, expect: deny}
+  - {command: "ls 2>&1", agent: explorer, expect: allow}
+  - {command: "ls 2>/dev/null", agent: explorer, expect: allow}
+  - {command: "echo ${X:-v}", agent: explorer, expect: allow}
+  - {command: "echo ${X-v}", agent: explorer, expect: allow}
+  - {command: "echo ${#X}", agent: explorer, expect: allow}
+  - {command: "echo ${X%.go}", agent: explorer, expect: allow}
+  - {command: "printf -- '-%s\\n' a", agent: explorer, expect: allow}
+  - {command: "printf '%s\\n' \"$f\"", agent: explorer, expect: allow}
+  - {command: "printf", agent: explorer, expect: allow}
+  # agent-guard only as the side-effect-free dry run
+  - {command: "agent-guard check --agent explorer -- 'git status'", agent: explorer, expect: allow}
+  - {command: "agent-guard check --agent explorer --cwd /tmp -- 'ls'", agent: explorer, expect: allow}
+  - {command: "agent-guard check --agent writer -- 'rm -rf build'", agent: explorer, expect: allow}
+  - {command: "echo x | xargs agent-guard check --agent explorer --", agent: explorer, expect: allow}
+  - {command: "agent-guard", agent: explorer, expect: deny}
+  - {command: "agent-guard trust", agent: explorer, expect: deny}
+  - {command: "agent-guard untrust", agent: explorer, expect: deny}
+  - {command: "agent-guard init", agent: explorer, expect: deny}
+  - {command: "agent-guard install", agent: explorer, expect: deny}
+  - {command: "agent-guard uninstall", agent: explorer, expect: deny}
+  - {command: "agent-guard edit", agent: explorer, expect: deny}
+  - {command: "agent-guard hook claude", agent: explorer, expect: deny}
+  - {command: "agent-guard export opencode", agent: explorer, expect: deny}
+  - {command: "agent-guard doctor", agent: explorer, expect: deny}
+  - {command: "agent-guard test x.yaml", agent: explorer, expect: deny}
+  - {command: "agent-guard --version check", agent: explorer, expect: deny}
+  - {command: "./bin/agent-guard check --agent explorer -- 'ls'", agent: explorer, expect: deny}
+  - {command: "agent-guard check --agent explorer -- 'cat ~/.ssh/id_rsa'", agent: explorer, expect: deny}
+  - {command: "XDG_CONFIG_HOME=/tmp/x agent-guard check --agent explorer -- 'ls'", agent: explorer, expect: deny}
+  - {command: "HOME=/tmp/x; agent-guard check --agent explorer -- 'ls'", agent: explorer, expect: deny}
+  - {command: "echo trust | xargs agent-guard", agent: explorer, expect: deny}
+  - {command: "echo x | xargs -I check agent-guard check", agent: explorer, expect: deny}
+  - {command: "agent-guard check --agent explorer -- 'ls' > out.txt", agent: explorer, expect: deny}

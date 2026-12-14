@@ -35,6 +35,11 @@ const (
 	closeDescriptor = "-"
 	globChars       = "*?["
 	backslash       = '\\'
+	// The shell stores the fd it allocates for `{NAME}>file` in NAME.
+	namedFdOpen  = "{"
+	namedFdClose = "}"
+	// coproc without a name sets this array.
+	defaultCoprocName = "COPROC"
 )
 
 // Payloads are parsed as bash, so only shells with bash-compatible syntax are re-parsed.
@@ -77,7 +82,10 @@ type Analysis struct {
 	// ShellPrefixes are `bash -c` style commands with an assignment prefix whose payload was analysed in
 	// their place; only their Assigns still need a check.
 	ShellPrefixes []Command
-	Findings      []Finding
+	// Assignments are the other constructs that set a shell variable, in source order: standalone assignments (`A=1`),
+	// `for`/`select` loop variables, named fd redirects (`{A}>&1`), coproc names and `${A:=v}` expansions. Only their Assigns are set.
+	Assignments []Command
+	Findings    []Finding
 	// PathWords are all words the walk visits, outside commands too (assignments, loop lists, redirection targets), except heredoc bodies.
 	PathWords []PathWord
 	// DirEvents are cd and pushd targets and the scopes that undo them, in source order; they give the bases of relative paths.
@@ -159,12 +167,25 @@ func (w *walker) visit(node syntax.Node) bool {
 		w.finding(KindFunction, node)
 	case *syntax.ExtGlob:
 		w.finding(KindExtGlob, node)
-	case *syntax.ArithmCmd, *syntax.LetClause, *syntax.TestClause, *syntax.ArithmExp:
+	case *syntax.ForClause:
+		if iter, ok := n.Loop.(*syntax.WordIter); ok {
+			w.loopVariable(n, iter)
+		}
+	case *syntax.ArithmCmd, *syntax.LetClause, *syntax.TestClause, *syntax.ArithmExp, *syntax.CStyleLoop:
 		w.finding(KindArithmetic, node)
+	case *syntax.CoprocClause:
+		w.coproc(n)
+	case *syntax.ParamExp:
+		if n.Exp != nil && assigningOps[n.Exp.Op] {
+			w.paramAssignment(n)
+		}
 	case *syntax.Redirect:
 		if n.Hdoc != nil {
 			w.heredocs[n.Hdoc] = true
 			w.out.Heredocs = append(w.out.Heredocs, w.slice(n.Hdoc.Pos(), n.Hdoc.End()))
+		}
+		if name, ok := namedFd(n); ok {
+			w.assignment(name, n)
 		}
 		w.redirect(n)
 	case *syntax.Word:
@@ -213,6 +234,9 @@ func (w *walker) slice(from, to syntax.Pos) string {
 
 func (w *walker) call(n *syntax.CallExpr) {
 	if len(n.Args) == 0 {
+		if len(n.Assigns) > 0 {
+			w.out.Assignments = append(w.out.Assignments, Command{Assigns: assignNames(n.Assigns), Source: w.slice(n.Pos(), n.End())})
+		}
 		return
 	}
 	words := make([]Word, len(n.Args))
@@ -245,6 +269,53 @@ func assignNames(assigns []*syntax.Assign) []string {
 		}
 	}
 	return names
+}
+
+// loopVariable records the variable of `for NAME in ...` or `select NAME in ...`; a missing name stays empty, which no safe list contains.
+func (w *walker) loopVariable(n *syntax.ForClause, iter *syntax.WordIter) {
+	var names []string
+	if iter.Name != nil {
+		names = append(names, iter.Name.Value)
+	}
+	for _, name := range iter.Names {
+		names = append(names, name.Value)
+	}
+	if len(names) == 0 {
+		names = []string{""}
+	}
+	w.out.Assignments = append(w.out.Assignments, Command{Assigns: names, Source: w.slice(n.Pos(), iter.End())})
+}
+
+// assigningOps are the expansion operators that assign the parameter when it is unset (or empty).
+var assigningOps = map[syntax.ParExpOperator]bool{syntax.AssignUnset: true, syntax.AssignUnsetOrNull: true}
+
+func (w *walker) assignment(name string, node syntax.Node) {
+	w.out.Assignments = append(w.out.Assignments, Command{Assigns: []string{name}, Source: w.slice(node.Pos(), node.End())})
+}
+
+// paramAssignment records `${NAME:=v}`; a missing name stays empty, which no safe list contains.
+func (w *walker) paramAssignment(n *syntax.ParamExp) {
+	var name string
+	if n.Param != nil {
+		name = n.Param.Value
+	}
+	w.assignment(name, n)
+}
+
+func (w *walker) coproc(n *syntax.CoprocClause) {
+	name := defaultCoprocName
+	if n.Name != nil {
+		name = w.word(n.Name).Text
+	}
+	w.assignment(name, n)
+}
+
+// namedFd returns NAME for a `{NAME}` redirect; a numeric fd assigns nothing.
+func namedFd(r *syntax.Redirect) (string, bool) {
+	if r.N == nil || !strings.HasPrefix(r.N.Value, namedFdOpen) || !strings.HasSuffix(r.N.Value, namedFdClose) {
+		return "", false
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(r.N.Value, namedFdOpen), namedFdClose), true
 }
 
 func (w *walker) decl(n *syntax.DeclClause) {

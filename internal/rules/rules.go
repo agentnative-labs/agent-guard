@@ -17,6 +17,7 @@ const (
 	FetchOnly          = "fetch-only"
 	CheckOnly          = "check-only"
 	SyntaxOnly         = "syntax-only"
+	NoAssign           = "no-assign"
 	reasonNonLiteral   = "the arguments contain a shell expansion that cannot be checked statically; write them as literals"
 	optionPrefix       = "-"
 	longOptionPrefix   = "--"
@@ -50,6 +51,7 @@ var registry = map[string]Func{
 	FetchOnly:         curlFetchOnly,
 	CheckOnly:         checkOnlyNode,
 	SyntaxOnly:        syntaxOnlyShell,
+	NoAssign:          printfNoAssign,
 }
 
 func Lookup(name string) (Func, bool) {

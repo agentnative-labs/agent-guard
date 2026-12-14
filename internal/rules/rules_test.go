@@ -306,6 +306,36 @@ func TestStdinOnly(t *testing.T) {
 	})
 }
 
+func TestNoAssign(t *testing.T) {
+	check(t, rules.NoAssign, []row{
+		{"printf '%s\\n' a b", true},
+		{"printf '%s\\n' -v", true},
+		{"printf -- '-v'", true},
+		{"printf -- '-%s\\n' a", true},
+		{`printf '%s\n' "$f"`, true},
+		{`printf '%s' "$x"`, true},
+		{"printf", true},
+		{"printf -v x y", false},
+		{"printf -v PATH /tmp/x", false},
+		{"printf -vPATH /tmp/x", false},
+		{"printf -vPATH x", false},
+		{"printf -:v PATH /tmp/x", false},
+		{"printf -x", false},
+		{"printf ?v PATH /tmp/x", false},
+		{"printf [-]v PATH /tmp/x", false},
+		{`printf "$x"`, false},
+		{`printf "$fmt" a`, false},
+	})
+	_, reason := run(t, rules.NoAssign, "printf -v x y", nil)
+	if !strings.Contains(reason, "printf may not take options here because -v assigns a shell variable") {
+		t.Errorf("reason = %q", reason)
+	}
+	_, reason = run(t, rules.NoAssign, "printf ?v PATH /tmp/x", nil)
+	if !strings.Contains(reason, "unquoted glob") {
+		t.Errorf("reason = %q", reason)
+	}
+}
+
 func TestDeniedFlagRules(t *testing.T) {
 	check(t, rules.NoOutputFile, []row{
 		{"sort -n f", true},

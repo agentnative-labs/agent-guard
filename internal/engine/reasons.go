@@ -69,6 +69,11 @@ func reasonEnvPrefix(name string) (string, string) {
 	return fmt.Sprintf("the environment prefix sets %s; environment prefixes can change what a command executes, so drop the prefix", name), guidance
 }
 
+// Covers every construct the analysis records as an assignment.
+func reasonAssignment(name string) (string, string) {
+	return fmt.Sprintf("the command sets the shell variable %q (by assignment, as a loop variable, through a `{NAME}` redirect, `coproc` or a `${NAME:=value}` expansion), which could change how later commands in the same line run, for example which program a name resolves to; write values literally in the command instead of using a shell variable, and instead of a loop write the commands out or pass several operands to one command", name), guidance
+}
+
 func reasonParse(err error) string {
 	return fmt.Sprintf("the command could not be parsed (%s), so it cannot be checked; fix the shell syntax and quote literal backticks and `$` with single quotes", err)
 }

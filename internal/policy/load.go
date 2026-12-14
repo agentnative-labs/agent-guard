@@ -109,6 +109,8 @@ type Loaded struct {
 	Policy  *Policy
 	Path    string
 	Created bool
+	// Missing reports that no global file existed when loading, so only the built-in policy was merged.
+	Missing bool
 
 	base []Source
 	home Home
@@ -123,12 +125,25 @@ func Load() (Loaded, error) {
 	return LoadFrom(path)
 }
 
+// LoadExisting is Load without side effects: a missing global file is not created and the built-in policy is used alone.
+func LoadExisting() (Loaded, error) {
+	path, err := GlobalPath()
+	if err != nil {
+		return Loaded{}, err
+	}
+	return load(path, CurrentHome(), false)
+}
+
 func LoadFrom(globalPath string) (Loaded, error) {
 	return LoadFromWithHome(globalPath, CurrentHome())
 }
 
 // LoadFromWithHome is LoadFrom with the home directory protected paths are resolved against.
 func LoadFromWithHome(globalPath string, home Home) (Loaded, error) {
+	return load(globalPath, home, true)
+}
+
+func load(globalPath string, home Home, createMissing bool) (Loaded, error) {
 	res := Loaded{Path: globalPath, home: home}
 	builtin, err := Builtin()
 	if err != nil {
@@ -145,7 +160,10 @@ func LoadFromWithHome(globalPath string, home Home) (Loaded, error) {
 		}
 		sources = append(sources, Source{Layer: LayerGlobal, File: global})
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-		res.Created = createStarter(globalPath)
+		res.Missing = true
+		if createMissing {
+			res.Created = createStarter(globalPath)
+		}
 	default:
 		return res, err
 	}

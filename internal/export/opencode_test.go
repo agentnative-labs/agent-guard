@@ -69,8 +69,10 @@ type reading struct {
 
 // readings are (a) the whole command string and (b) each simple command's raw source text. Both skip
 // commands the shell cannot parse: they never run, and no pattern can express unbalanced quoting.
+const wholeCommandReading = "whole command"
+
 var readings = []reading{
-	{"whole command", wholeCommand},
+	{wholeCommandReading, wholeCommand},
 	{"raw simple commands", rawSimpleCommands},
 }
 
@@ -178,6 +180,54 @@ func TestExportNeverAllowsMoreThanEngine(t *testing.T) {
 		t.Logf("%s: checked %d readonly cases (%d unparsable skipped): export and engine both allow %d, engine allows but export denies %d", r.name, checked, skipped, bothAllow, lossy)
 		if bothAllow == 0 {
 			t.Errorf("%s: no case is allowed by the export; the model or the export is broken", r.name)
+		}
+	}
+}
+
+// TestExportKnownGaps pins the documented forms the export allows although the engine denies them for the readonly
+// role: constructs that are not simple commands, and assigning expansions inside one. A wider gap or a fix shows up here.
+func TestExportKnownGaps(t *testing.T) {
+	data, err := os.ReadFile(testPolicyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mergeLayers(t, string(data))
+	cfg, _ := export.OpenCode(p)
+	rules := rulesFor(cfg, readonlyAgent)
+
+	tests := []struct {
+		command string
+		// wholeAllows is the export verdict under the whole command reading; the raw simple command reading allows every form.
+		wholeAllows bool
+	}{
+		{"for PATH in /tmp/x; do ls; done", false},
+		{"for f in a b; do wc -l $f; done", false},
+		{"select PATH in /tmp/x; do ls; done", false},
+		{"for ((i=0;i<2;i++)); do ls; done", false},
+		{"(( x )); ls", false},
+		{"let x; ls", false},
+		{"[[ -v x ]]; ls", false},
+		{"true {PATH}</dev/null; ls", false},
+		{"coproc PATH { true; }; ls", false},
+		{"echo ${CDPATH:=/tmp}; cd x", false},
+		{"echo ${X:=v}", true},
+		{`echo "${X:=v}"`, true},
+		{"echo ${X=v}", true},
+		{"cat ${F:=a.txt}", true},
+	}
+	for _, tt := range tests {
+		if d := engine.Decide(p, readonlyAgent, "", tt.command); d.Verdict != engine.VerdictDenied {
+			t.Errorf("engine must deny %q: %+v", tt.command, d.Explanations)
+		}
+		for _, r := range readings {
+			units, ok := r.split(tt.command)
+			if !ok {
+				t.Fatalf("%s: %q does not parse", r.name, tt.command)
+			}
+			want := r.name != wholeCommandReading || tt.wholeAllows
+			if got := exportAllows(rules, units); got != want {
+				t.Errorf("%s: export allows %q = %v, want %v", r.name, tt.command, got, want)
+			}
 		}
 	}
 }

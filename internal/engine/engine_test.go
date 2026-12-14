@@ -179,9 +179,32 @@ func TestEnvironmentPrefix(t *testing.T) {
 			t.Errorf("writer %q must stay allowed: %+v", command, d.Explanations)
 		}
 	}
-	for _, command := range []string{"LC_ALL=C sort f", "TZ=UTC date", "LANG=C LANGUAGE=en NO_COLOR=1 TERM=dumb COLUMNS=80 LINES=24 ls", "LC_ALL=C bash -c 'ls'", "x=1"} {
+	for _, command := range []string{"LC_ALL=C sort f", "TZ=UTC date", "LANG=C LANGUAGE=en NO_COLOR=1 TERM=dumb COLUMNS=80 LINES=24 ls", "LC_ALL=C bash -c 'ls'", "LC_ALL=C; sort f"} {
 		if d := decide(p, agentReadonly, command); d.Verdict != engine.VerdictAllowed {
 			t.Errorf("readonly %q must stay allowed: %+v", command, d.Explanations)
+		}
+	}
+}
+
+// Loop, named fd, coproc and assigning expansion cases live here, not in the shared cases fixture: the OpenCode
+// export cannot deny them (see TestExportKnownGaps), so the export test would flag them.
+func TestStandaloneAssignment(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	for _, command := range []string{
+		"x=1", "PATH=/tmp/x; ls", "for PATH in /tmp/x; do ls; done", "for f in a b; do wc -l $f; done", "select PATH in /tmp/x; do ls; done",
+		"true {PATH}</dev/null; ls", "coproc PATH { true; }; ls", "echo ${X:=v}", "echo ${CDPATH:=/tmp}; cd x", `echo "${X:=v}"`, "echo ${X=v}", "cat ${F:=a.txt}",
+	} {
+		d := decide(p, agentReadonly, command)
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(d.Explanations[len(d.Explanations)-1].Reason, "sets the shell variable") {
+			t.Errorf("readonly %q must be denied by the assignment check: %+v", command, d.Explanations)
+		}
+	}
+	// The empty agent gets the default role, unrestricted.
+	for _, agent := range []string{agentWriter, ""} {
+		for _, command := range []string{"PATH=/tmp/x; ls", "for f in a b; do wc -l $f; done", "true {PATH}</dev/null; ls", "echo ${X:=v}", "printf -v x y"} {
+			if d := decide(p, agent, command); d.Verdict != engine.VerdictAllowed {
+				t.Errorf("%s %q must stay allowed: %+v", agent, command, d.Explanations)
+			}
 		}
 	}
 }
@@ -199,6 +222,7 @@ func TestFindingsAndRoleRestriction(t *testing.T) {
 		{"$CMD x", engine.VerdictDenied, engine.VerdictAllowed},
 		{"ls *($(touch /tmp/x))", engine.VerdictDenied, engine.VerdictAllowed},
 		{"(( x ))", engine.VerdictDenied, engine.VerdictAllowed},
+		{"for ((i=0;i<2;i++)); do ls; done", engine.VerdictDenied, engine.VerdictAllowed},
 		{"[[ $x -eq 0 ]]", engine.VerdictDenied, engine.VerdictAllowed},
 		{"zsh -c 'ls'", engine.VerdictDenied, engine.VerdictAllowed},
 		{"sort {-o,/tmp/x} f", engine.VerdictDenied, engine.VerdictAllowed},
@@ -230,6 +254,11 @@ func TestDenyReasonsAreActionable(t *testing.T) {
 		{"ls *($(touch /tmp/x))", "extended glob"},
 		{"(( x ))", "arithmetic and test constructs"},
 		{"PAGER=x git log", "PAGER"},
+		{"x=1", `sets the shell variable "x"`},
+		{"PATH=/tmp/x; ls", `sets the shell variable "PATH"`},
+		{"for f in a b; do wc -l $f; done", "pass several operands to one command"},
+		{"printf -v x y", "printf may not take options here because -v assigns a shell variable"},
+		{"for ((i=0;i<2;i++)); do ls; done", "arithmetic and test constructs"},
 	}
 	for _, tt := range tests {
 		d := decide(p, agentReadonly, tt.command)

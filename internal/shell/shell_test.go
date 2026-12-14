@@ -63,6 +63,7 @@ func TestAnalyzeCommandsAndFindings(t *testing.T) {
 		{"declare clause", "export A=1 B", [][]string{{"export", "A=1", "B"}}, nil},
 		{"test and arithmetic", "[[ -f x ]]; (( 1 + 1 ))", nil, []shell.FindingKind{shell.KindArithmetic, shell.KindArithmetic}},
 		{"let clause", "let x", nil, []shell.FindingKind{shell.KindArithmetic}},
+		{"c-style loop", "for ((i=0;i<2;i++)); do a; done", [][]string{{"a"}}, []shell.FindingKind{shell.KindArithmetic}},
 		{"arithmetic expansion", "echo $((x))", [][]string{{"echo", "$((x))"}}, []shell.FindingKind{shell.KindArithmetic}},
 		{"extended glob with substitution", "ls *($(touch /tmp/x))", [][]string{{"ls", "*($(touch /tmp/x))"}}, []shell.FindingKind{shell.KindExtGlob}},
 		{"extended glob with backticks", "echo ?(`touch /tmp/x`)", [][]string{{"echo", "?(`touch /tmp/x`)"}}, []shell.FindingKind{shell.KindExtGlob}},
@@ -140,6 +141,47 @@ func TestAssignmentPrefixes(t *testing.T) {
 		if !reflect.DeepEqual(assigns, tt.assigns) || !reflect.DeepEqual(prefixes, tt.prefixes) {
 			t.Errorf("%q: assigns %v prefixes %v, want %v %v", tt.src, assigns, prefixes, tt.assigns, tt.prefixes)
 		}
+	}
+}
+
+func TestStandaloneAssignments(t *testing.T) {
+	tests := []struct {
+		src  string
+		want []shell.Command
+	}{
+		{"PATH=/tmp/x; ls", []shell.Command{{Assigns: []string{"PATH"}, Source: "PATH=/tmp/x"}}},
+		{"A=1 B=2", []shell.Command{{Assigns: []string{"A", "B"}, Source: "A=1 B=2"}}},
+		{"ls; x=1; y+=2", []shell.Command{{Assigns: []string{"x"}, Source: "x=1"}, {Assigns: []string{"y"}, Source: "y+=2"}}},
+		{"for f in a b; do ls; done", []shell.Command{{Assigns: []string{"f"}, Source: "for f in a b"}}},
+		{"select f in a; do ls; done", []shell.Command{{Assigns: []string{"f"}, Source: "select f in a"}}},
+		{"bash -c 'PATH=/tmp/x; ls'", []shell.Command{{Assigns: []string{"PATH"}, Source: "PATH=/tmp/x"}}},
+		{"true {PATH}</dev/null; ls", []shell.Command{{Assigns: []string{"PATH"}, Source: "{PATH}</dev/null"}}},
+		{"ls {fd}>&1", []shell.Command{{Assigns: []string{"fd"}, Source: "{fd}>&1"}}},
+		{"coproc PATH { true; }; ls", []shell.Command{{Assigns: []string{"PATH"}, Source: "coproc PATH { true; }"}}},
+		{"coproc { true; }", []shell.Command{{Assigns: []string{"COPROC"}, Source: "coproc { true; }"}}},
+		{"echo ${X:=v}", []shell.Command{{Assigns: []string{"X"}, Source: "${X:=v}"}}},
+		{"echo ${X=v}", []shell.Command{{Assigns: []string{"X"}, Source: "${X=v}"}}},
+		{`echo "a${X:=v}"`, []shell.Command{{Assigns: []string{"X"}, Source: "${X:=v}"}}},
+		{"cat < ${F:=a}", []shell.Command{{Assigns: []string{"F"}, Source: "${F:=a}"}}},
+		{"bash -c 'echo ${X:=v}'", []shell.Command{{Assigns: []string{"X"}, Source: "${X:=v}"}}},
+		{"A=1 ls", nil},
+		{"for ((i=0;i<2;i++)); do ls; done", nil},
+		{"ls 2>&1", nil},
+		{"ls 2>/dev/null", nil},
+		{"echo ${X:-v} ${X-v} ${X} ${#X} ${X%.go}", nil},
+	}
+	for _, tt := range tests {
+		got, err := shell.Analyze(tt.src)
+		if err != nil {
+			t.Fatalf("%q: %v", tt.src, err)
+		}
+		if !reflect.DeepEqual(got.Assignments, tt.want) {
+			t.Errorf("%q: assignments %+v, want %+v", tt.src, got.Assignments, tt.want)
+		}
+	}
+	got, err := shell.Analyze("A=1 ls")
+	if err != nil || len(got.Commands) != 1 || !reflect.DeepEqual(got.Commands[0].Assigns, []string{"A"}) {
+		t.Errorf("a prefix assignment must stay on its command: %+v %v", got.Commands, err)
 	}
 }
 

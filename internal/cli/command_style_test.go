@@ -81,7 +81,7 @@ func TestStarterNoticeIsStyled(t *testing.T) {
 	t.Setenv("HOME", cfg)
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	cli.SetColor(t, true)
-	_, _, errOut := run("check", "--cwd", t.TempDir(), "--", "ls")
+	_, _, errOut := run("test", writeCases(t, "cases:\n  - {command: ls, expect: allow}\n"))
 	path := filepath.Join(cfg, "agent-guard", "policy.yaml")
 	want := muted("agent-guard: created starter policy at ") + sgrBold + path + sgrReset + "\n"
 	if !strings.Contains(errOut, want) {

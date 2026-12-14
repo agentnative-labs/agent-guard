@@ -57,6 +57,12 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 				d.deny(Explanation{Subject: SubjectCommand, Source: cmd.Source, Reason: cause, Advice: advice})
 			}
 		}
+		for _, a := range analysis.Assignments {
+			if name, ok := unsafeAssign(a.Assigns); ok {
+				cause, advice := reasonAssignment(name)
+				d.deny(Explanation{Subject: SubjectCommand, Source: a.Source, Reason: cause, Advice: advice})
+			}
+		}
 		for _, f := range analysis.Findings {
 			cause, advice := reasonFinding(f.Kind)
 			d.deny(Explanation{Subject: Subject(f.Kind), Source: f.Source, Reason: cause, Advice: advice})
@@ -252,7 +258,7 @@ var safeEnvNames = []string{"LANG", "LANGUAGE", "TZ", "NO_COLOR", "TERM", "COLUM
 
 const safeEnvNamePrefix = "LC_"
 
-// unsafeAssign returns the first prefix variable outside the safe set.
+// unsafeAssign returns the first assigned variable outside the safe set.
 func unsafeAssign(names []string) (string, bool) {
 	for _, name := range names {
 		if !slices.Contains(safeEnvNames, name) && !strings.HasPrefix(name, safeEnvNamePrefix) {

@@ -119,19 +119,60 @@ func TestCheckWithoutGlobalPolicy(t *testing.T) {
 
 func TestStarterNotice(t *testing.T) {
 	cfg := setup(t, "")
-	want := "agent-guard: created starter policy at " + filepath.Join(cfg, "policy.yaml") + "\n"
-	if _, _, errOut := run("check", "--", "ls"); errOut != want {
-		t.Errorf("first check stderr %q, want %q", errOut, want)
-	}
-	if _, _, errOut := run("check", "--", "ls"); errOut != "" {
-		t.Errorf("second check stderr %q", errOut)
-	}
-
-	cfg = setup(t, "")
 	cases := writeCases(t, "cases:\n  - {command: ls, expect: allow}\n")
-	want = "agent-guard: created starter policy at " + filepath.Join(cfg, "policy.yaml") + "\n"
+	want := "agent-guard: created starter policy at " + filepath.Join(cfg, "policy.yaml") + "\n"
 	if _, _, errOut := run("test", cases); errOut != want {
-		t.Errorf("test stderr %q, want %q", errOut, want)
+		t.Errorf("first test stderr %q, want %q", errOut, want)
+	}
+	if _, _, errOut := run("test", cases); errOut != "" {
+		t.Errorf("second test stderr %q", errOut)
+	}
+}
+
+// check is a dry run: it must not create the config directory or the starter policy, even where the path cannot be a directory.
+func TestCheckNeverCreatesGlobalPolicy(t *testing.T) {
+	t.Setenv(hook.AgentEnv, "")
+	root := t.TempDir()
+	blocker := filepath.Join(root, "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	for name, xdg := range map[string]string{
+		"missing directory": filepath.Join(root, "xdg"),
+		"not a directory":   filepath.Join(blocker, "cfg"),
+	} {
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		cfg := filepath.Join(xdg, "agent-guard")
+		code, out, errOut := run("check", "--agent", "explorer", "--cwd", t.TempDir(), "--", "ls")
+		if code != cli.ExitOK || !strings.Contains(out, "allowed (agent explorer, role unrestricted)") {
+			t.Errorf("%s: exit %d out %q", name, code, out)
+		}
+		want := "agent-guard: note: no global policy file exists at " + filepath.Join(cfg, "policy.yaml") + "; the built-in policy was used\n"
+		if errOut != want {
+			t.Errorf("%s: stderr %q, want %q", name, errOut, want)
+		}
+		if _, err := os.Lstat(cfg); err == nil {
+			t.Errorf("%s: config directory exists after check: %v", name, err)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("check wrote next to the blocker: %v, %v", entries, err)
+	}
+	if info, err := os.Stat(blocker); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		t.Errorf("blocker changed: %v, %v", info, err)
+	}
+}
+
+func TestCheckWithGlobalPolicyPrintsNoNote(t *testing.T) {
+	cfg := setup(t, policyYAML)
+	code, out, errOut := run("check", "--agent", "explorer", "--", "ls")
+	if code != cli.ExitOK || !strings.Contains(out, "allowed (agent explorer, role readonly)") || errOut != "" {
+		t.Errorf("exit %d out %q stderr %q", code, out, errOut)
+	}
+	if got, err := os.ReadFile(filepath.Join(cfg, "policy.yaml")); err != nil || string(got) != policyYAML {
+		t.Errorf("global policy changed: %q, %v", got, err)
 	}
 }
 

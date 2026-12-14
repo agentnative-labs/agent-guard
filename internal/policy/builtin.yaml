@@ -24,7 +24,6 @@ roles:
       - pwd
       - cd
       - echo
-      - printf
       - test
       - "true"
       - date
@@ -32,6 +31,7 @@ roles:
       - type
       - command -v
       - command -V
+      - agent-guard check
       - basename
       - dirname
       - realpath
@@ -46,6 +46,7 @@ roles:
       awk: no-exec-no-redirect
       xargs: inner-command-checked
       sort: no-output-file
+      printf: no-assign
       uniq: stdin-only
       yq: no-inplace
       fd: no-exec

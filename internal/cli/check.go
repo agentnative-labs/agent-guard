@@ -41,12 +41,13 @@ func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		dir = wd
 	}
 
-	resolved, err := policy.Resolve(dir)
+	// A dry run must not write, so a missing global policy is not created here.
+	resolved, err := policy.ResolveExisting(dir)
 	if err != nil {
 		errorf(stderr, "policy error: %v\n", err)
 		return ExitError
 	}
-	noticeStarterCreated(stderr, resolved.Path, resolved.Created)
+	noticeGlobalMissing(stderr, resolved.Path, resolved.Missing)
 
 	d := engine.Decide(resolved.Policy, *agent, dir, command)
 	printDecision(newPrinter(stdout), d, resolved)

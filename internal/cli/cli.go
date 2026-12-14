@@ -21,6 +21,8 @@ const (
 	programName = "agent-guard"
 
 	starterNoticePrefix = programName + ": created starter policy at "
+	missingNoticePrefix = programName + ": note: no global policy file exists at "
+	missingNoticeSuffix = "; the built-in policy was used"
 	errorLabelEnd       = ":"
 
 	cmdCheck   = "check"
@@ -104,6 +106,13 @@ func noticeStarterCreated(w io.Writer, path string, created bool) {
 	if created {
 		p := newPrinter(w)
 		p.Printf("%s%s\n", p.Muted(starterNoticePrefix), p.Emph(path))
+	}
+}
+
+func noticeGlobalMissing(w io.Writer, path string, missing bool) {
+	if missing {
+		p := newPrinter(w)
+		p.Printf("%s%s%s\n", p.Muted(missingNoticePrefix), p.Emph(path), p.Muted(missingNoticeSuffix))
 	}
 }
 

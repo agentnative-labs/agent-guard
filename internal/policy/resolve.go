@@ -99,11 +99,21 @@ type Resolved struct {
 	Repo    RepoFile
 	Path    string
 	Created bool
+	Missing bool
 }
 
 // Resolve loads the global policy and resolves the project of cwd on top of it.
 func Resolve(cwd string) (Resolved, error) {
-	l, err := Load()
+	return resolveWith(cwd, Load)
+}
+
+// ResolveExisting is Resolve without creating the starter policy, for commands that must not write.
+func ResolveExisting(cwd string) (Resolved, error) {
+	return resolveWith(cwd, LoadExisting)
+}
+
+func resolveWith(cwd string, load func() (Loaded, error)) (Resolved, error) {
+	l, err := load()
 	if err != nil {
 		return Resolved{Path: l.Path, Created: l.Created}, err
 	}
@@ -121,7 +131,7 @@ func TrustStorePath() (string, error) {
 
 // Resolve layers the trusted repository file and the global projects entry of cwd's project over the loaded policy.
 func (l Loaded) Resolve(cwd string) (Resolved, error) {
-	res := Resolved{Path: l.Path, Created: l.Created}
+	res := Resolved{Path: l.Path, Created: l.Created, Missing: l.Missing}
 	proj, err := project.Find(cwd)
 	if err != nil {
 		return res, err
