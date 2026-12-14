@@ -20,6 +20,7 @@ roles:
       - jq
       - diff
       - stat
+      - du
       - pwd
       - cd
       - echo

@@ -296,3 +296,12 @@ cases:
   - {command: "git stash list -- --output=x", agent: explorer, expect: deny}
   - {command: "echo list | xargs git stash", agent: explorer, expect: deny}
   - {command: "echo x | xargs git stash list", agent: explorer, expect: deny}
+  # du
+  - {command: "du -sh .agents .impeccable", agent: explorer, expect: allow}
+  - {command: "du -sh .", agent: explorer, expect: allow}
+  - {command: "du -d 1 -h src", agent: explorer, expect: allow}
+  - {command: "fd -e go | xargs du -ch", agent: explorer, expect: allow}
+  - {command: "du -sh ~/.ssh", agent: explorer, expect: deny}
+  - {command: "du --files0-from=~/.ssh/known_hosts", agent: explorer, expect: deny}
+  - {command: "du -sh . > sizes.txt", agent: explorer, expect: deny}
+  - {command: "du -sh $(echo .)", agent: explorer, expect: deny}
