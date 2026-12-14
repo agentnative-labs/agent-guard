@@ -69,9 +69,25 @@ func reasonEnvPrefix(name string) (string, string) {
 	return fmt.Sprintf("the environment prefix sets %s; environment prefixes can change what a command executes, so drop the prefix", name), guidance
 }
 
-// Covers every construct the analysis records as an assignment.
-func reasonAssignment(name string) (string, string) {
-	return fmt.Sprintf("the command sets the shell variable %q (by assignment, as a loop variable, through a `{NAME}` redirect, `coproc` or a `${NAME:=value}` expansion), which could change how later commands in the same line run, for example which program a name resolves to; write values literally in the command instead of using a shell variable, and instead of a loop write the commands out or pass several operands to one command", name), guidance
+func reasonAssignment(kind shell.AssignmentKind, name string) (string, string) {
+	variable := "a shell variable"
+	if name != "" {
+		variable = fmt.Sprintf("the shell variable %q", name)
+	}
+	switch kind {
+	case shell.AssignLoop:
+		return fmt.Sprintf("the loop sets %s; write the commands out one by one, or pass several operands to one command", variable), guidance
+	case shell.AssignNamedFd:
+		return fmt.Sprintf("the redirect takes its file descriptor from, or stores it in, %s; use a numeric file descriptor such as 3 instead", variable), guidance
+	case shell.AssignCoproc:
+		return fmt.Sprintf("coproc sets %s; run the command directly instead", variable), guidance
+	case shell.AssignParamExp:
+		return fmt.Sprintf("the expansion assigns a default to %s; use ${NAME:-value} or ${NAME-value} to get a default without assigning", variable), guidance
+	case shell.AssignStandalone:
+		return fmt.Sprintf("the assignment sets %s, which later commands in the same line would see; write the value literally where it is used", variable), guidance
+	default:
+		return fmt.Sprintf("the command sets %s, which later commands in the same line would see; write values literally instead of using a shell variable", variable), guidance
+	}
 }
 
 func reasonParse(err error) string {

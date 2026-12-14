@@ -58,8 +58,8 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 			}
 		}
 		for _, a := range analysis.Assignments {
-			if name, ok := unsafeAssign(a.Assigns); ok {
-				cause, advice := reasonAssignment(name)
+			if name, ok := unsafeAssign(a.Names); ok {
+				cause, advice := reasonAssignment(a.Kind, name)
 				d.deny(Explanation{Subject: SubjectCommand, Source: a.Source, Reason: cause, Advice: advice})
 			}
 		}

@@ -195,8 +195,44 @@ func TestStandaloneAssignment(t *testing.T) {
 		"true {PATH}</dev/null; ls", "coproc PATH { true; }; ls", "echo ${X:=v}", "echo ${CDPATH:=/tmp}; cd x", `echo "${X:=v}"`, "echo ${X=v}", "cat ${F:=a.txt}",
 	} {
 		d := decide(p, agentReadonly, command)
-		if d.Verdict != engine.VerdictDenied || !strings.Contains(d.Explanations[len(d.Explanations)-1].Reason, "sets the shell variable") {
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(d.Explanations[len(d.Explanations)-1].Reason, "shell variable") {
 			t.Errorf("readonly %q must be denied by the assignment check: %+v", command, d.Explanations)
+		}
+	}
+	// Each mechanism gets its own reason and no other mechanism's.
+	const (
+		reasonStandalone = "the assignment sets the shell variable"
+		reasonLoop       = "the loop sets the shell variable"
+		reasonNamedFd    = "the redirect takes its file descriptor from, or stores it in, the shell variable"
+		reasonCoproc     = "coproc sets the shell variable"
+		reasonParamExp   = "the expansion assigns a default to the shell variable"
+	)
+	allReasons := []string{reasonStandalone, reasonLoop, reasonNamedFd, reasonCoproc, reasonParamExp}
+	for _, tt := range []struct{ command, want, tail string }{
+		{"x=1", reasonStandalone, ""},
+		{"for f in a b; do wc -l $f; done", reasonLoop, ""},
+		{"true {PATH}</dev/null; ls", reasonNamedFd, "; use a numeric file descriptor such as 3 instead"},
+		{"ls {X}>&-", reasonNamedFd, "; use a numeric file descriptor such as 3 instead"},
+		{"coproc PATH { true; }; ls", reasonCoproc, "; run the command directly instead"},
+		{"echo ${X:=v}", reasonParamExp, "; use ${NAME:-value} or ${NAME-value} to get a default without assigning"},
+	} {
+		d := decide(p, agentReadonly, tt.command)
+		var reason string
+		for _, x := range d.Explanations {
+			if x.Verdict == engine.VerdictDenied {
+				reason += x.Reason + "\n"
+			}
+		}
+		if d.Verdict != engine.VerdictDenied || reason == "" {
+			t.Fatalf("%q: %+v", tt.command, d.Explanations)
+		}
+		for _, other := range allReasons {
+			if has := strings.Contains(reason, other); has != (other == tt.want) {
+				t.Errorf("%q: reason %q, contains %q = %v", tt.command, reason, other, has)
+			}
+		}
+		if !strings.Contains(reason, tt.tail) {
+			t.Errorf("%q: reason %q lacks advice tail %q", tt.command, reason, tt.tail)
 		}
 	}
 	// The empty agent gets the default role, unrestricted.
@@ -254,9 +290,10 @@ func TestDenyReasonsAreActionable(t *testing.T) {
 		{"ls *($(touch /tmp/x))", "extended glob"},
 		{"(( x ))", "arithmetic and test constructs"},
 		{"PAGER=x git log", "PAGER"},
-		{"x=1", `sets the shell variable "x"`},
-		{"PATH=/tmp/x; ls", `sets the shell variable "PATH"`},
+		{"x=1", `the assignment sets the shell variable "x"`},
+		{"PATH=/tmp/x; ls", `the assignment sets the shell variable "PATH"`},
 		{"for f in a b; do wc -l $f; done", "pass several operands to one command"},
+		{"true {PATH}</dev/null; ls", "use a numeric file descriptor such as 3 instead"},
 		{"printf -v x y", "printf may not take options here because -v assigns a shell variable"},
 		{"for ((i=0;i<2;i++)); do ls; done", "arithmetic and test constructs"},
 	}

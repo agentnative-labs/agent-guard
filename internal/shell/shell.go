@@ -8,6 +8,16 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+type AssignmentKind string
+
+const (
+	AssignStandalone AssignmentKind = "standalone assignment"
+	AssignLoop       AssignmentKind = "loop variable"
+	AssignNamedFd    AssignmentKind = "named file descriptor"
+	AssignCoproc     AssignmentKind = "coproc"
+	AssignParamExp   AssignmentKind = "parameter expansion"
+)
+
 type FindingKind string
 
 const (
@@ -72,6 +82,13 @@ func (c Command) Texts() []string {
 	return texts
 }
 
+// Assignment is a construct that sets shell variables; Names holds one empty name when the analysis cannot determine it.
+type Assignment struct {
+	Kind   AssignmentKind
+	Names  []string
+	Source string
+}
+
 type Finding struct {
 	Kind   FindingKind
 	Source string
@@ -83,8 +100,8 @@ type Analysis struct {
 	// their place; only their Assigns still need a check.
 	ShellPrefixes []Command
 	// Assignments are the other constructs that set a shell variable, in source order: standalone assignments (`A=1`),
-	// `for`/`select` loop variables, named fd redirects (`{A}>&1`), coproc names and `${A:=v}` expansions. Only their Assigns are set.
-	Assignments []Command
+	// `for`/`select` loop variables, named fd redirects (`{A}>&1`), coproc names and `${A:=v}` expansions.
+	Assignments []Assignment
 	Findings    []Finding
 	// PathWords are all words the walk visits, outside commands too (assignments, loop lists, redirection targets), except heredoc bodies.
 	PathWords []PathWord
@@ -185,7 +202,7 @@ func (w *walker) visit(node syntax.Node) bool {
 			w.out.Heredocs = append(w.out.Heredocs, w.slice(n.Hdoc.Pos(), n.Hdoc.End()))
 		}
 		if name, ok := namedFd(n); ok {
-			w.assignment(name, n)
+			w.assignment(AssignNamedFd, name, n)
 		}
 		w.redirect(n)
 	case *syntax.Word:
@@ -235,7 +252,7 @@ func (w *walker) slice(from, to syntax.Pos) string {
 func (w *walker) call(n *syntax.CallExpr) {
 	if len(n.Args) == 0 {
 		if len(n.Assigns) > 0 {
-			w.out.Assignments = append(w.out.Assignments, Command{Assigns: assignNames(n.Assigns), Source: w.slice(n.Pos(), n.End())})
+			w.out.Assignments = append(w.out.Assignments, Assignment{Kind: AssignStandalone, Names: assignNames(n.Assigns), Source: w.slice(n.Pos(), n.End())})
 		}
 		return
 	}
@@ -283,14 +300,14 @@ func (w *walker) loopVariable(n *syntax.ForClause, iter *syntax.WordIter) {
 	if len(names) == 0 {
 		names = []string{""}
 	}
-	w.out.Assignments = append(w.out.Assignments, Command{Assigns: names, Source: w.slice(n.Pos(), iter.End())})
+	w.out.Assignments = append(w.out.Assignments, Assignment{Kind: AssignLoop, Names: names, Source: w.slice(n.Pos(), iter.End())})
 }
 
 // assigningOps are the expansion operators that assign the parameter when it is unset (or empty).
 var assigningOps = map[syntax.ParExpOperator]bool{syntax.AssignUnset: true, syntax.AssignUnsetOrNull: true}
 
-func (w *walker) assignment(name string, node syntax.Node) {
-	w.out.Assignments = append(w.out.Assignments, Command{Assigns: []string{name}, Source: w.slice(node.Pos(), node.End())})
+func (w *walker) assignment(kind AssignmentKind, name string, node syntax.Node) {
+	w.out.Assignments = append(w.out.Assignments, Assignment{Kind: kind, Names: []string{name}, Source: w.slice(node.Pos(), node.End())})
 }
 
 // paramAssignment records `${NAME:=v}`; a missing name stays empty, which no safe list contains.
@@ -299,7 +316,7 @@ func (w *walker) paramAssignment(n *syntax.ParamExp) {
 	if n.Param != nil {
 		name = n.Param.Value
 	}
-	w.assignment(name, n)
+	w.assignment(AssignParamExp, name, n)
 }
 
 func (w *walker) coproc(n *syntax.CoprocClause) {
@@ -307,7 +324,7 @@ func (w *walker) coproc(n *syntax.CoprocClause) {
 	if n.Name != nil {
 		name = w.word(n.Name).Text
 	}
-	w.assignment(name, n)
+	w.assignment(AssignCoproc, name, n)
 }
 
 // namedFd returns NAME for a `{NAME}` redirect; a numeric fd assigns nothing.
