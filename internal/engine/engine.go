@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -58,7 +59,11 @@ func Decide(p *policy.Policy, agent, cwd, command string) Decision {
 			}
 		}
 		for _, a := range analysis.Assignments {
-			if name, ok := unsafeAssign(a.Names); ok {
+			check := unsafeAssign
+			if a.Kind == shell.AssignLoop {
+				check = unsafeLoopVariable
+			}
+			if name, ok := check(a.Names); ok {
 				cause, advice := reasonAssignment(a.Kind, name)
 				d.deny(Explanation{Subject: SubjectCommand, Source: a.Source, Reason: cause, Advice: advice})
 			}
@@ -262,6 +267,29 @@ const safeEnvNamePrefix = "LC_"
 func unsafeAssign(names []string) (string, bool) {
 	for _, name := range names {
 		if !slices.Contains(safeEnvNames, name) && !strings.HasPrefix(name, safeEnvNamePrefix) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// Lowercase names that zsh or common programs give meaning to, so a loop must not set them.
+var reservedLoopNames = []string{
+	"path", "cdpath", "fpath", "module_path", "histchars", "dirstack", "argv", "_",
+	"options", "commands", "functions", "dis_functions", "aliases", "dis_aliases", "galiases", "dis_galiases",
+	"saliases", "dis_saliases", "nameddirs", "mapfile", "manpath", "mailpath",
+	"http_proxy", "https_proxy", "ftp_proxy", "all_proxy",
+}
+
+var ordinaryLoopName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// unsafeLoopVariable is unsafeAssign for loop variables, which may also take an ordinary lowercase name.
+func unsafeLoopVariable(names []string) (string, bool) {
+	for _, name := range names {
+		if _, unsafe := unsafeAssign([]string{name}); !unsafe {
+			continue
+		}
+		if !ordinaryLoopName.MatchString(name) || slices.Contains(reservedLoopNames, name) {
 			return name, true
 		}
 	}

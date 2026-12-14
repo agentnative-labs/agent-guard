@@ -69,6 +69,8 @@ func TestProtectedPathsMatching(t *testing.T) {
 		{projectCwd, "{ cat; } < ~/.ssh/id_rsa"},
 		{projectCwd, "k=~/.ssh/id_rsa; cat $k"},
 		{projectCwd, `for f in ~/.ssh/id_rsa; do cat "$f"; done`},
+		// Not in the shared fixture: the OpenCode export allows `cat $f` under the raw simple command reading.
+		{projectCwd, "for f in ~/.ssh/id_rsa; do cat $f; done"},
 		{projectCwd, "cd ~ && cat .ssh/id_rsa"},
 		{projectCwd, "cd ~/.ssh && cat id_rsa"},
 		{projectCwd, "cd && cat .ssh/x"},

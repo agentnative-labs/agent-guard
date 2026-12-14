@@ -191,7 +191,7 @@ func TestEnvironmentPrefix(t *testing.T) {
 func TestStandaloneAssignment(t *testing.T) {
 	p := globalPolicy(t, baseAgents)
 	for _, command := range []string{
-		"x=1", "PATH=/tmp/x; ls", "for PATH in /tmp/x; do ls; done", "for f in a b; do wc -l $f; done", "select PATH in /tmp/x; do ls; done",
+		"x=1", "PATH=/tmp/x; ls", "for PATH in /tmp/x; do ls; done", "select PATH in /tmp/x; do ls; done",
 		"true {PATH}</dev/null; ls", "coproc PATH { true; }; ls", "echo ${X:=v}", "echo ${CDPATH:=/tmp}; cd x", `echo "${X:=v}"`, "echo ${X=v}", "cat ${F:=a.txt}",
 	} {
 		d := decide(p, agentReadonly, command)
@@ -206,11 +206,13 @@ func TestStandaloneAssignment(t *testing.T) {
 		reasonNamedFd    = "the redirect takes its file descriptor from, or stores it in, the shell variable"
 		reasonCoproc     = "coproc sets the shell variable"
 		reasonParamExp   = "the expansion assigns a default to the shell variable"
+		loopTail         = "; a loop variable must be an ordinary lowercase name such as f or file, because uppercase names and names the shell gives meaning to can change how later commands run"
 	)
 	allReasons := []string{reasonStandalone, reasonLoop, reasonNamedFd, reasonCoproc, reasonParamExp}
 	for _, tt := range []struct{ command, want, tail string }{
 		{"x=1", reasonStandalone, ""},
-		{"for f in a b; do wc -l $f; done", reasonLoop, ""},
+		{"for PATH in /tmp/x; do ls; done", reasonLoop, loopTail},
+		{"for Path in /tmp/x; do ls; done", reasonLoop, loopTail},
 		{"true {PATH}</dev/null; ls", reasonNamedFd, "; use a numeric file descriptor such as 3 instead"},
 		{"ls {X}>&-", reasonNamedFd, "; use a numeric file descriptor such as 3 instead"},
 		{"coproc PATH { true; }; ls", reasonCoproc, "; run the command directly instead"},
@@ -235,9 +237,59 @@ func TestStandaloneAssignment(t *testing.T) {
 			t.Errorf("%q: reason %q lacks advice tail %q", tt.command, reason, tt.tail)
 		}
 	}
+	// A loop variable with an uppercase or reserved name stays denied; the export cannot deny these (see TestExportKnownGaps).
+	for _, command := range []string{
+		"for PATH in /tmp/x; do ls; done", "for HOME in /tmp/x; do ls; done", "for IFS in ,; do ls; done", "for Path in /tmp/x; do ls; done",
+		"for path in /tmp/x; do ls; done", "for cdpath in /tmp; do ls; done", "for dirstack in /tmp; do ls; done", "for commands in x; do ls; done",
+		"for manpath in /tmp; do ls; done", "for http_proxy in http://x; do ls; done", "for _ in a; do ls; done", "select PATH in /tmp/x; do ls; done",
+	} {
+		d := decide(p, agentReadonly, command)
+		last := d.Explanations[len(d.Explanations)-1].Reason
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(last, reasonLoop) || !strings.Contains(last, "a loop variable must be an ordinary lowercase name") {
+			t.Errorf("readonly %q must be denied by the loop variable check: %+v", command, d.Explanations)
+		}
+	}
 	// The empty agent gets the default role, unrestricted.
 	for _, agent := range []string{agentWriter, ""} {
 		for _, command := range []string{"PATH=/tmp/x; ls", "for f in a b; do wc -l $f; done", "true {PATH}</dev/null; ls", "echo ${X:=v}", "printf -v x y"} {
+			if d := decide(p, agent, command); d.Verdict != engine.VerdictAllowed {
+				t.Errorf("%s %q must stay allowed: %+v", agent, command, d.Explanations)
+			}
+		}
+	}
+}
+
+// The forms the OpenCode export allows live here, not in the shared cases fixture (see TestExportKnownGaps).
+func TestExpansionForms(t *testing.T) {
+	p := globalPolicy(t, baseAgents)
+	const (
+		reasonExpansion   = "this form of parameter expansion can evaluate arithmetic, assign a variable or run code in some shells"
+		reasonArrayAssign = "an array or subscripted assignment evaluates its subscript as arithmetic"
+	)
+	for _, command := range []string{
+		"echo ${X:Y=1}", "echo ${X:0:IFS=0}", "echo ${a[Y=1]}", "echo ${X:0:3}", "echo ${X:1}", "echo ${X: -1}",
+		"echo ${a[0]}", "echo ${a[@]}", `echo "${X:1}"`, "echo ${!X}", "echo ${!_}", "echo ${!LC*}",
+		"echo ${X@P}", "echo ${X@Q}", "echo ${X^^}", "echo ${X,,}", "echo $HOME[IFS=0]", `echo "$HOME[1]"`,
+		"echo $#HOME[1]", "echo $+HOME[1]", "echo ${X:-${Y:0:1}}", "echo $=HOME[IFS=0]", "echo $~HOME[1]",
+		"echo $^HOME[1]", `echo "$=HOME[1]"`, "echo $=~HOME[1]",
+	} {
+		d := decide(p, agentReadonly, command)
+		if d.Verdict != engine.VerdictDenied || !strings.Contains(d.Explanations[len(d.Explanations)-1].Reason, reasonExpansion) {
+			t.Errorf("readonly %q must be denied by the expansion check: %+v", command, d.Explanations)
+		}
+	}
+	for _, command := range []string{"echo $=HOME", "echo a=$HOME", "echo x^2", "echo ~/x"} {
+		if d := decide(p, agentReadonly, command); d.Verdict != engine.VerdictAllowed {
+			t.Errorf("readonly %q must stay allowed: %+v", command, d.Explanations)
+		}
+	}
+	d := decide(p, agentReadonly, "LANG[IFS=0]=C")
+	if d.Verdict != engine.VerdictDenied || !strings.Contains(d.Explanations[len(d.Explanations)-1].Reason, reasonArrayAssign) {
+		t.Errorf("readonly array assignment must be denied: %+v", d.Explanations)
+	}
+	// The empty agent gets the default role, unrestricted.
+	for _, agent := range []string{agentWriter, ""} {
+		for _, command := range []string{"echo ${X:0:3}", "echo ${!X}", "LANG[IFS=0]=C"} {
 			if d := decide(p, agent, command); d.Verdict != engine.VerdictAllowed {
 				t.Errorf("%s %q must stay allowed: %+v", agent, command, d.Explanations)
 			}
@@ -292,7 +344,7 @@ func TestDenyReasonsAreActionable(t *testing.T) {
 		{"PAGER=x git log", "PAGER"},
 		{"x=1", `the assignment sets the shell variable "x"`},
 		{"PATH=/tmp/x; ls", `the assignment sets the shell variable "PATH"`},
-		{"for f in a b; do wc -l $f; done", "pass several operands to one command"},
+		{"for PATH in /tmp/x; do ls; done", "a loop variable must be an ordinary lowercase name such as f or file"},
 		{"true {PATH}</dev/null; ls", "use a numeric file descriptor such as 3 instead"},
 		{"printf -v x y", "printf may not take options here because -v assigns a shell variable"},
 		{"for ((i=0;i<2;i++)); do ls; done", "arithmetic and test constructs"},

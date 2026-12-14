@@ -30,6 +30,10 @@ const (
 	KindExtGlob FindingKind = "extended glob"
 	// Bash evaluates array subscripts inside these, so a variable value can run a command.
 	KindArithmetic FindingKind = "arithmetic or test construct"
+	// Subscripts, slices, indirection and `@` operators can evaluate arithmetic or run code; zsh also subscripts `$NAME[...]`.
+	KindExpansion FindingKind = "parameter expansion form"
+	// The subscript is evaluated as arithmetic whatever the variable name.
+	KindArrayAssign FindingKind = "array assignment"
 )
 
 // MaxPayloadDepth bounds nested `bash -c` re-parsing.
@@ -134,7 +138,7 @@ func analyze(src string, depth int, out *Analysis) error {
 		return err
 	}
 	w := &walker{
-		src: src, depth: depth, out: out, heredocs: map[*syntax.Word]bool{},
+		src: src, depth: depth, out: out, heredocs: map[*syntax.Word]bool{}, literalBodies: map[*syntax.Word]bool{},
 		stages: map[*syntax.Stmt]bool{}, dirChanges: map[*syntax.CallExpr]DirEvent{},
 	}
 	syntax.Walk(file, w.visit)
@@ -147,6 +151,8 @@ type walker struct {
 	out   *Analysis
 	// heredocs are body words: data, not paths; substitutions inside them are still walked.
 	heredocs map[*syntax.Word]bool
+	// literalBodies are heredoc bodies with a quoted delimiter, which the shell does not expand.
+	literalBodies map[*syntax.Word]bool
 	// open holds the nodes being walked, so the end of a node is known when Walk reports nil.
 	open []syntax.Node
 	// stages are pipeline stages that run in a subshell.
@@ -196,9 +202,19 @@ func (w *walker) visit(node syntax.Node) bool {
 		if n.Exp != nil && assigningOps[n.Exp.Op] {
 			w.paramAssignment(n)
 		}
+		if !allowedParamExp(n) {
+			w.finding(KindExpansion, node)
+		}
+	case *syntax.Assign:
+		if n.Index != nil || n.Array != nil {
+			w.finding(KindArrayAssign, node)
+		}
 	case *syntax.Redirect:
 		if n.Hdoc != nil {
 			w.heredocs[n.Hdoc] = true
+			if quotedDelimiter(n.Word) {
+				w.literalBodies[n.Hdoc] = true
+			}
 			w.out.Heredocs = append(w.out.Heredocs, w.slice(n.Hdoc.Pos(), n.Hdoc.End()))
 		}
 		if name, ok := namedFd(n); ok {
@@ -206,6 +222,9 @@ func (w *walker) visit(node syntax.Node) bool {
 		}
 		w.redirect(n)
 	case *syntax.Word:
+		if !w.literalBodies[n] && zshSubscript(n.Parts) {
+			w.finding(KindExpansion, node)
+		}
 		if !w.heredocs[n] {
 			w.pathWord(n)
 		}

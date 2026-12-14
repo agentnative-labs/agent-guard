@@ -2,7 +2,10 @@ package shell_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
+
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/semiherdogan/agent-guard/internal/shell"
 )
@@ -182,6 +185,80 @@ func TestStandaloneAssignments(t *testing.T) {
 	got, err := shell.Analyze("A=1 ls")
 	if err != nil || len(got.Commands) != 1 || !reflect.DeepEqual(got.Commands[0].Assigns, []string{"A"}) {
 		t.Errorf("a prefix assignment must stay on its command: %+v %v", got.Commands, err)
+	}
+}
+
+func TestExpansionFindings(t *testing.T) {
+	denied := []string{
+		"echo ${X:Y=1}", "echo ${X:0:IFS=0}", "echo ${a[Y=1]}", "echo ${X:0:3}", "echo ${X:1}", "echo ${X: -1}",
+		"echo ${a[0]}", "echo ${a[@]}", `echo "${X:1}"`, "echo ${!X}", "echo ${!_}", "echo ${!LC*}",
+		"echo ${X@P}", "echo ${X@Q}", "echo ${X^^}", "echo ${X,,}", "echo $HOME[IFS=0]", "echo $HOME[1]", `echo "$HOME[1]"`,
+		"echo $#HOME[1]", "echo $+HOME[1]", `echo "$+HOME[1]"`, "echo ${X:-${Y:0:1}}", "bash -c 'echo ${X:0:1}'",
+		"echo ${LANG[IFS=0]:=x}", "cat <<EOF\n$+A[1]\nEOF", "echo $=HOME[IFS=0]", "echo $~HOME[1]", "echo $^HOME[1]",
+		`echo "$=HOME[1]"`, "echo $=~HOME[1]", "echo $==HOME[1]", "echo $^^HOME[1]", "cat <<EOF\n$HOME[1]\nEOF",
+	}
+	for _, src := range denied {
+		got, err := shell.Analyze(src)
+		if err != nil {
+			t.Fatalf("%q: %v", src, err)
+		}
+		if !slices.Contains(kinds(got), shell.KindExpansion) {
+			t.Errorf("%q: findings %v, want %s", src, kinds(got), shell.KindExpansion)
+		}
+	}
+	allowed := []string{
+		"echo $HOME", "echo ${HOME}", `echo "$HOME/x"`, "echo ${X:-v}", "echo ${X-v}", "echo ${X:+v}", "echo ${X+v}",
+		"echo ${X:?msg}", "echo ${#X}", "echo ${X%.go}", "echo ${X%%.*}", "echo ${X#*/}", "echo ${X##*/}",
+		"echo ${X/a/b}", "echo ${X//a/b}", "echo $?", "echo $$", "echo $1", `echo "$@"`, "echo $_", "echo ${X:=v}",
+		`echo \$+HOME[1] '$+HOME[1]'`, "echo $HOME/[1]", "cat <<'EOF'\n$+A[1] $B[1]\nEOF",
+		"echo $=HOME", "echo a=$HOME", "echo x^2", "echo ~/x", `echo \$=HOME[1]`,
+		"cat <<'EOF'\n$HOME[1]\nEOF", "cat <<\"EOF\"\n$HOME[1]\nEOF", "cat <<\\EOF\n$HOME[1]\nEOF",
+	}
+	for _, src := range allowed {
+		got, err := shell.Analyze(src)
+		if err != nil {
+			t.Fatalf("%q: %v", src, err)
+		}
+		if len(got.Findings) > 0 {
+			t.Errorf("%q: unexpected findings %v", src, kinds(got))
+		}
+	}
+}
+
+// A parser upgrade that adds a ParamExp field would otherwise pass allowedParamExp unchecked.
+func TestParamExpFields(t *testing.T) {
+	want := []string{
+		"Dollar", "Rbrace", "Short", "Flags", "Excl", "Length", "Width", "IsSet", "Split", "GlobSubst", "RcExpand",
+		"Param", "NestedParam", "Index", "Subscripts", "Modifiers", "Slice", "Repl", "Names", "Exp",
+	}
+	var got []string
+	for f := range reflect.TypeFor[syntax.ParamExp]().Fields() {
+		got = append(got, f.Name)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("syntax.ParamExp fields changed to %v; review allowedParamExp in expansion.go, then update this list", got)
+	}
+}
+
+func TestArrayAssignFindings(t *testing.T) {
+	for _, src := range []string{"LANG[IFS=0]=C", "LANG=([IFS=0]=x)", "LANG=(a b)", "declare LANG[0]=x", "bash -c 'LANG[IFS=0]=C'"} {
+		got, err := shell.Analyze(src)
+		if err != nil {
+			t.Fatalf("%q: %v", src, err)
+		}
+		if !slices.Contains(kinds(got), shell.KindArrayAssign) {
+			t.Errorf("%q: findings %v, want %s", src, kinds(got), shell.KindArrayAssign)
+		}
+	}
+	// The parser rejects subscripted and array prefix assignments, so restricted roles deny them as parse errors.
+	for _, src := range []string{"A[1]=x ls", "A=(x) ls"} {
+		if _, err := shell.Analyze(src); err == nil {
+			t.Errorf("%q: expected a parse error", src)
+		}
+	}
+	got, err := shell.Analyze("LANG=C sort f")
+	if err != nil || len(got.Findings) > 0 {
+		t.Errorf("a plain prefix assignment has no finding: %v %v", kinds(got), err)
 	}
 }
 

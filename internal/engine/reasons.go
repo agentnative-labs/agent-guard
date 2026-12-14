@@ -76,7 +76,11 @@ func reasonAssignment(kind shell.AssignmentKind, name string) (string, string) {
 	}
 	switch kind {
 	case shell.AssignLoop:
-		return fmt.Sprintf("the loop sets %s; write the commands out one by one, or pass several operands to one command", variable), guidance
+		const loopAdvice = "; a loop variable must be an ordinary lowercase name such as f or file, because uppercase names and names the shell gives meaning to can change how later commands run"
+		if name == "" {
+			return fmt.Sprintf("the loop sets %s whose name cannot be checked%s", variable, loopAdvice), guidance
+		}
+		return fmt.Sprintf("the loop sets %s%s", variable, loopAdvice), guidance
 	case shell.AssignNamedFd:
 		return fmt.Sprintf("the redirect takes its file descriptor from, or stores it in, %s; use a numeric file descriptor such as 3 instead", variable), guidance
 	case shell.AssignCoproc:
@@ -109,7 +113,11 @@ func reasonFinding(kind shell.FindingKind) (string, string) {
 	case shell.KindExtGlob:
 		return "an extended glob such as `*(...)` or `@(...)` can hide a command substitution and cannot be checked; quote the pattern or use a plain glob", guidance
 	case shell.KindArithmetic:
-		return "arithmetic and test constructs (`(( ))`, `$(( ))`, `let`, `[[ ]]`) can run commands through array subscripts in variable values; use the `test` command or compute outside the shell", guidance
+		return "arithmetic and test constructs (`(( ))`, `$(( ))`, `let`, `[[ ]]`) can run commands through array subscripts in variable values; for file and string checks use `test` or `[ ]` with literal arguments, and write computed values literally", guidance
+	case shell.KindExpansion:
+		return "this form of parameter expansion can evaluate arithmetic, assign a variable or run code in some shells; only $NAME, ${NAME}, ${#NAME}, defaults (${NAME:-value}, ${NAME:+value}), prefix or suffix removal (${NAME#pattern}, ${NAME%pattern}) and replacement (${NAME/a/b}) are available in this role; write the value literally instead", guidance
+	case shell.KindArrayAssign:
+		return "an array or subscripted assignment evaluates its subscript as arithmetic; write the value literally where it is used", guidance
 	default:
 		return "this construct cannot be analysed", guidance
 	}

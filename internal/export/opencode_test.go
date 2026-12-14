@@ -185,7 +185,7 @@ func TestExportNeverAllowsMoreThanEngine(t *testing.T) {
 }
 
 // TestExportKnownGaps pins the documented forms the export allows although the engine denies them for the readonly
-// role: constructs that are not simple commands, and assigning expansions inside one. A wider gap or a fix shows up here.
+// role: constructs that are not simple commands, and assigning or evaluating expansions inside one. A wider gap or a fix shows up here.
 func TestExportKnownGaps(t *testing.T) {
 	data, err := os.ReadFile(testPolicyPath)
 	if err != nil {
@@ -201,7 +201,16 @@ func TestExportKnownGaps(t *testing.T) {
 		wholeAllows bool
 	}{
 		{"for PATH in /tmp/x; do ls; done", false},
-		{"for f in a b; do wc -l $f; done", false},
+		{"for HOME in /tmp/x; do ls; done", false},
+		{"for IFS in ,; do ls; done", false},
+		{"for Path in /tmp/x; do ls; done", false},
+		{"for path in /tmp/x; do ls; done", false},
+		{"for cdpath in /tmp; do ls; done", false},
+		{"for dirstack in /tmp; do ls; done", false},
+		{"for commands in x; do ls; done", false},
+		{"for manpath in /tmp; do ls; done", false},
+		{"for http_proxy in http://x; do ls; done", false},
+		{"for _ in a; do ls; done", false},
 		{"select PATH in /tmp/x; do ls; done", false},
 		{"for ((i=0;i<2;i++)); do ls; done", false},
 		{"(( x )); ls", false},
@@ -214,6 +223,32 @@ func TestExportKnownGaps(t *testing.T) {
 		{`echo "${X:=v}"`, true},
 		{"echo ${X=v}", true},
 		{"cat ${F:=a.txt}", true},
+		{"echo ${X:Y=1}", true},
+		{"echo ${X:0:IFS=0}", true},
+		{"echo ${a[Y=1]}", true},
+		{"echo ${X:0:3}", true},
+		{"echo ${X:1}", true},
+		{"echo ${X: -1}", true},
+		{"echo ${a[0]}", true},
+		{"echo ${a[@]}", true},
+		{`echo "${X:1}"`, true},
+		{"echo ${!X}", true},
+		{"echo ${!_}", true},
+		{"echo ${!LC*}", true},
+		{"echo ${X@P}", true},
+		{"echo ${X@Q}", true},
+		{"echo ${X^^}", true},
+		{"echo ${X,,}", true},
+		{"echo $HOME[IFS=0]", true},
+		{`echo "$HOME[1]"`, true},
+		{"echo $#HOME[1]", true},
+		{"echo $+HOME[1]", true},
+		{"echo ${X:-${Y:0:1}}", true},
+		{"echo $=HOME[IFS=0]", true},
+		{"echo $~HOME[1]", true},
+		{"echo $^HOME[1]", true},
+		{`echo "$=HOME[1]"`, true},
+		{"echo $=~HOME[1]", true},
 	}
 	for _, tt := range tests {
 		if d := engine.Decide(p, readonlyAgent, "", tt.command); d.Verdict != engine.VerdictDenied {

@@ -366,3 +366,93 @@ cases:
   - {command: "echo trust | xargs agent-guard", agent: explorer, expect: deny}
   - {command: "echo x | xargs -I check agent-guard check", agent: explorer, expect: deny}
   - {command: "agent-guard check --agent explorer -- 'ls' > out.txt", agent: explorer, expect: deny}
+  # Parameter expansions outside the allowed shapes, and array or subscripted assignments; the forms the OpenCode export allows are in engine_test.go
+  - {command: "bash -c 'echo ${X:0:1}'", agent: explorer, expect: deny}
+  - {command: "true 'a[$(touch /tmp/p)]'; echo ${!_}", agent: explorer, expect: deny}
+  - {command: "LANG[IFS=0]=C", agent: explorer, expect: deny}
+  - {command: "LANG=([IFS=0]=x)", agent: explorer, expect: deny}
+  - {command: "LANG=(a b)", agent: explorer, expect: deny}
+  - {command: "echo $HOME", agent: explorer, expect: allow}
+  - {command: "echo ${HOME}", agent: explorer, expect: allow}
+  - {command: "echo \"$HOME/x\"", agent: explorer, expect: allow}
+  - {command: "echo ${X:+v}", agent: explorer, expect: allow}
+  - {command: "echo ${X+v}", agent: explorer, expect: allow}
+  - {command: "echo ${X:?msg}", agent: explorer, expect: allow}
+  - {command: "echo ${X%%.*}", agent: explorer, expect: allow}
+  - {command: "echo ${X#*/}", agent: explorer, expect: allow}
+  - {command: "echo ${X##*/}", agent: explorer, expect: allow}
+  - {command: "echo ${X/a/b}", agent: explorer, expect: allow}
+  - {command: "echo ${X//a/b}", agent: explorer, expect: allow}
+  - {command: "echo $?", agent: explorer, expect: allow}
+  - {command: "echo $$", agent: explorer, expect: allow}
+  - {command: "echo $1", agent: explorer, expect: allow}
+  - {command: "echo \"$@\"", agent: explorer, expect: allow}
+  - {command: "echo $_", agent: explorer, expect: allow}
+  # test and [ in the forms the rule checks
+  - {command: "test -v 'a[IFS=0]'", agent: explorer, expect: deny}
+  - {command: "test -v x", agent: explorer, expect: deny}
+  - {command: "test 'x=5' -eq 5", agent: explorer, expect: deny}
+  - {command: "test -t 'x=1'", agent: explorer, expect: deny}
+  - {command: "test -t 1", agent: explorer, expect: deny}
+  - {command: "test -f a -a -v 'a[x=1]'", agent: explorer, expect: deny}
+  - {command: "test -o errexit", agent: explorer, expect: deny}
+  - {command: "test -f \"$f\"", agent: explorer, expect: deny}
+  - {command: "test -f *.go", agent: explorer, expect: deny}
+  - {command: "test -R x", agent: explorer, expect: deny}
+  - {command: "test a b c d", agent: explorer, expect: deny}
+  - {command: "[ -v 'a[IFS=0]' ]", agent: explorer, expect: deny}
+  - {command: "[ -f go.mod", agent: explorer, expect: deny}
+  - {command: "[ -f go.mod ] x", agent: explorer, expect: deny}
+  - {command: "[ -f \"$f\" ]", agent: explorer, expect: deny}
+  - {command: "echo a | xargs test -f", agent: explorer, expect: deny}
+  - {command: "test", agent: explorer, expect: allow}
+  - {command: "test x", agent: explorer, expect: allow}
+  - {command: "test -f go.mod", agent: explorer, expect: allow}
+  - {command: "test ! -d build", agent: explorer, expect: allow}
+  - {command: "test -n abc", agent: explorer, expect: allow}
+  - {command: "test -z ''", agent: explorer, expect: allow}
+  - {command: "test a = b", agent: explorer, expect: allow}
+  - {command: "test a != b", agent: explorer, expect: allow}
+  - {command: "test 3 -gt 2", agent: explorer, expect: allow}
+  - {command: "test -3 -lt 2", agent: explorer, expect: allow}
+  - {command: "test a.go -nt b.go", agent: explorer, expect: allow}
+  - {command: "test ! = x", agent: explorer, expect: allow}
+  - {command: "[ -f go.mod ]", agent: explorer, expect: allow}
+  - {command: "[ ! -d build ]", agent: explorer, expect: allow}
+  - {command: "[ a = b ]", agent: explorer, expect: allow}
+  - {command: "[ -f go.mod ] && cat go.mod", agent: explorer, expect: allow}
+  - {command: "test -f go.mod && cat go.mod || echo missing", agent: explorer, expect: allow}
+  # printf numeric conversions take literal numbers only
+  - {command: "printf '%d' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf '%*s' 'x=5' a", agent: explorer, expect: deny}
+  - {command: "printf '%s %d\\n' a 'IFS=0'", agent: explorer, expect: deny}
+  - {command: "printf -- '%d' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf '%d' \"$n\"", agent: explorer, expect: deny}
+  - {command: "printf '%n' x", agent: explorer, expect: deny}
+  - {command: "printf '%s%n' a 1", agent: explorer, expect: deny}
+  - {command: "printf '\\045d' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf '%ld' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf '%1$d' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf '%(%s)T' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf '%' 'x=5'", agent: explorer, expect: deny}
+  - {command: "printf -- \"$fmt\" a", agent: explorer, expect: deny}
+  - {command: "printf '%q\\n' \"$f\"", agent: explorer, expect: allow}
+  - {command: "printf '%b' 'a\\nb'", agent: explorer, expect: allow}
+  - {command: "printf '%c' abc", agent: explorer, expect: allow}
+  - {command: "printf '%d\\n' 42", agent: explorer, expect: allow}
+  - {command: "printf '%5.2f\\n' 3.14159", agent: explorer, expect: allow}
+  - {command: "printf '%x\\n' 0xff", agent: explorer, expect: allow}
+  - {command: "printf '%-10s|\\n' a", agent: explorer, expect: allow}
+  - {command: "printf '100%%\\n'", agent: explorer, expect: allow}
+  - {command: "printf 'plain\\n'", agent: explorer, expect: allow}
+  - {command: "printf --", agent: explorer, expect: allow}
+  - {command: "for f in a b; do wc -l $f; done", agent: explorer, expect: allow}
+  - {command: "for f in *.go; do wc -l \"$f\"; done", agent: explorer, expect: allow}
+  - {command: "for file in *.go; do head -n 1 \"$file\"; done", agent: explorer, expect: allow}
+  - {command: "for dir_name in a b; do ls $dir_name; done", agent: explorer, expect: allow}
+  - {command: "for f in a b; do cat \"$f\"; done | wc -l", agent: explorer, expect: allow}
+  - {command: "select opt in a b; do echo $opt; done", agent: explorer, expect: allow}
+  - {command: "for _x in a; do echo $_x; done", agent: explorer, expect: allow}
+  - {command: "for f in a b; do for g in c d; do echo $f $g; done; done", agent: explorer, expect: allow}
+  - {command: "for f in a b; do rm $f; done", agent: explorer, expect: deny}
+  - {command: "for f in a b; do git show $f; done", agent: explorer, expect: deny}

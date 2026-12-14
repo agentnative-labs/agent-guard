@@ -24,7 +24,6 @@ roles:
       - pwd
       - cd
       - echo
-      - test
       - "true"
       - date
       - which
@@ -47,6 +46,8 @@ roles:
       xargs: inner-command-checked
       sort: no-output-file
       printf: no-assign
+      test: file-and-string-tests
+      "[": file-and-string-tests-bracket
       uniq: stdin-only
       yq: no-inplace
       fd: no-exec

@@ -27,6 +27,12 @@ const (
 	minLongPrefixChars = 4
 )
 
+// A rule does not see the command name, so `[` has its own rule name to require the closing `]`.
+const (
+	FileAndStringTests        = "file-and-string-tests"
+	FileAndStringTestsBracket = "file-and-string-tests-bracket"
+)
+
 // Context carries engine callbacks so rules can delegate without importing the engine.
 type Context struct {
 	// DecideInner decides a command line with the role under evaluation, as a command that will receive further
@@ -52,6 +58,9 @@ var registry = map[string]Func{
 	CheckOnly:         checkOnlyNode,
 	SyntaxOnly:        syntaxOnlyShell,
 	NoAssign:          printfNoAssign,
+
+	FileAndStringTests:        fileAndStringTests,
+	FileAndStringTestsBracket: fileAndStringTestsBracket,
 }
 
 func Lookup(name string) (Func, bool) {

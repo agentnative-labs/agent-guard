@@ -325,13 +325,113 @@ func TestNoAssign(t *testing.T) {
 		{"printf [-]v PATH /tmp/x", false},
 		{`printf "$x"`, false},
 		{`printf "$fmt" a`, false},
+		{"printf '%q\\n' \"$f\"", true},
+		{"printf '%b' 'a\\nb'", true},
+		{"printf '%c' abc", true},
+		{"printf '%d\\n' 42", true},
+		{"printf '%5.2f\\n' 3.14159", true},
+		{"printf '%x\\n' 0xff", true},
+		{"printf '%d %d' -1 +.5", true},
+		{"printf '%-10s|\\n' a", true},
+		{"printf '100%%\\n'", true},
+		{"printf '%%d' 'x=5'", true},
+		{"printf 'plain\\n'", true},
+		{"printf --", true},
+		{"printf '%d' 'x=5'", false},
+		{"printf '%*s' 'x=5' a", false},
+		{"printf '%.*s' 'x=5' a", false},
+		{"printf '%s %d\\n' a 'IFS=0'", false},
+		{"printf -- '%d' 'x=5'", false},
+		{`printf '%d' "$n"`, false},
+		{"printf '%n' x", false},
+		{"printf '%s%n' a 1", false},
+		{"printf '%ln' x", false},
+		{"printf '\\045d' 'x=5'", false},
+		{"printf '\\x25d' 'x=5'", false},
+		{"printf '%ld' 'x=5'", false},
+		{"printf '%1$d' 'x=5'", false},
+		{"printf '%*2$d' 1 5", true},
+		{"printf '%.*1$f' 2 3.5", true},
+		{"printf '%*2$d' 1 'x=5'", false},
+		{"printf '%1$*2$n' 1 5", false},
+		{"printf '%(%s)T' 'x=5'", false},
+		{"printf '%' 'x=5'", false},
+		{"printf '%y' 'x=5'", false},
+		{`printf -- "$fmt" a`, false},
 	})
-	_, reason := run(t, rules.NoAssign, "printf -v x y", nil)
+	_, reason := run(t, rules.NoAssign, "printf '%d' 'x=5'", nil)
+	if !strings.Contains(reason, "pass literal numbers, or use %s") {
+		t.Errorf("reason = %q", reason)
+	}
+	_, reason = run(t, rules.NoAssign, "printf '%n' x", nil)
+	if !strings.Contains(reason, "%n conversion") {
+		t.Errorf("reason = %q", reason)
+	}
+	_, reason = run(t, rules.NoAssign, "printf '%1$*2$n' 1 5", nil)
+	if !strings.Contains(reason, "%n conversion") {
+		t.Errorf("reason = %q", reason)
+	}
+	_, reason = run(t, rules.NoAssign, "printf -v x y", nil)
 	if !strings.Contains(reason, "printf may not take options here because -v assigns a shell variable") {
 		t.Errorf("reason = %q", reason)
 	}
 	_, reason = run(t, rules.NoAssign, "printf ?v PATH /tmp/x", nil)
 	if !strings.Contains(reason, "unquoted glob") {
+		t.Errorf("reason = %q", reason)
+	}
+}
+
+func TestFileAndStringTests(t *testing.T) {
+	check(t, rules.FileAndStringTests, []row{
+		{"test", true},
+		{"test x", true},
+		{"test -v", true},
+		{"test -f go.mod", true},
+		{"test ! -d build", true},
+		{"test -n abc", true},
+		{"test -z ''", true},
+		{"test a = b", true},
+		{"test a == b", true},
+		{"test a != b", true},
+		{"test 3 -gt 2", true},
+		{"test -3 -lt 2", true},
+		{"test a.go -nt b.go", true},
+		{"test ! = x", true},
+		{"test ! a = b", true},
+		{"test -v 'a[IFS=0]'", false},
+		{"test -v x", false},
+		{"test 'x=5' -eq 5", false},
+		{"test 1 -eq 'x=5'", false},
+		{"test -t 'x=1'", false},
+		{"test -t 1", false},
+		{"test -f a -a -v 'a[x=1]'", false},
+		{"test -o errexit", false},
+		{`test -f "$f"`, false},
+		{"test -f *.go", false},
+		{"test -R x", false},
+		{"test a b c d", false},
+		{"test '(' x ')'", false},
+		{"test ! ! -f x", false},
+	})
+	check(t, rules.FileAndStringTestsBracket, []row{
+		{"[ ]", true},
+		{"[ -f go.mod ]", true},
+		{"[ ! -d build ]", true},
+		{"[ a = b ]", true},
+		{"[ 3 -ge 2 ]", true},
+		{"[ -v 'a[IFS=0]' ]", false},
+		{"[ -f go.mod", false},
+		{"[", false},
+		{"[ -f go.mod ] x", false},
+		{`[ -f "$f" ]`, false},
+		{"[ -t 1 ]", false},
+	})
+	_, reason := run(t, rules.FileAndStringTests, "test -v x", nil)
+	if !strings.Contains(reason, "only file tests (test -f FILE)") {
+		t.Errorf("reason = %q", reason)
+	}
+	_, reason = run(t, rules.FileAndStringTestsBracket, "[ -f go.mod", nil)
+	if !strings.Contains(reason, "must end with a separate `]`") {
 		t.Errorf("reason = %q", reason)
 	}
 }
