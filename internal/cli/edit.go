@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -98,8 +97,7 @@ func expandProgramTilde(program string) (string, error) {
 }
 
 func runEdit(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(cmdEdit, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newBareFlagSet(cmdEdit, stderr)
 	if err := fs.Parse(args); err != nil {
 		return ExitError
 	}

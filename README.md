@@ -60,6 +60,24 @@ The binary is `bin/agent-guard`. The installed hooks store the binary's absolute
 
 `mise run snapshot` builds archives for macOS and Linux (amd64 and arm64) into `dist/` without publishing anything.
 
+### Shell completion
+
+zsh, in `~/.zshrc` after `compinit`:
+
+```
+source <(agent-guard completion zsh)
+```
+
+bash, in `~/.bashrc`:
+
+```
+eval "$(agent-guard completion bash)"
+```
+
+bash uses `eval` because macOS `/bin/bash` 3.2 reads nothing from `source <(...)`; the bash-completion package is not needed.
+
+It completes commands, flags, harness names, shell names, and agent names read from your policy (for `--agent`).
+
 ## Quick start
 
 1. See which harnesses agent-guard finds on this machine:
@@ -309,6 +327,8 @@ export HARNESS [--cwd DIR]                  write native per-agent permission ru
 path [--dir]                                print the global policy file path (or its directory with --dir)
 edit                                        open the global policy in $VISUAL or $EDITOR, then validate it
 version                                     print the version (also --version)
+help                                        print this help (also --help, -h)
+completion SHELL                            print a shell completion script (zsh or bash)
 init [DIR]                                  write a starter .agent-guard.yaml at the project root (default .)
 trust [DIR]                                 review and approve the project's .agent-guard.yaml (default .)
 untrust [DIR]                               remove the approvals of the project's .agent-guard.yaml (default .)

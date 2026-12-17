@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -84,8 +83,7 @@ func askYes(cmd string, stdin io.Reader, out *ui.Printer, stderr io.Writer, prom
 }
 
 func dirArg(name string, args []string, stderr io.Writer) (string, bool) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newBareFlagSet(name, stderr)
 	if err := fs.Parse(args); err != nil {
 		return "", false
 	}

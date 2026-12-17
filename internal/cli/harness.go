@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -51,19 +50,10 @@ type harnessFlags struct {
 	agent string
 }
 
-// parseHarnessFlags reads the flags a harness command accepts; yes is only registered when asked for, print and agent together for install.
-func parseHarnessFlags(name string, args []string, stderr io.Writer, withYes, withPrint bool) (harnessFlags, []harness.Harness, bool) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	names := fs.String(flagHarness, "", "comma separated harness names (default: all detected)")
+// parseHarnessFlags reads the flags the harness command name accepts, as harnessCommandOptions lists them.
+func parseHarnessFlags(name string, args []string, stderr io.Writer) (harnessFlags, []harness.Harness, bool) {
 	var f harnessFlags
-	if withYes {
-		fs.BoolVar(&f.yes, flagYes, false, "apply without asking")
-	}
-	if withPrint {
-		fs.BoolVar(&f.print, flagPrint, false, "print the snippet instead of writing it")
-		fs.StringVar(&f.agent, flagAgent, "", "role identity for harnesses without agent identity (codex)")
-	}
+	fs, names := newHarnessFlagSet(name, stderr, &f)
 	if err := fs.Parse(args); err != nil {
 		return f, nil, false
 	}
@@ -121,7 +111,7 @@ func detected(selected []harness.Harness, explicit bool, env harness.Env, out *u
 }
 
 func runDetect(args []string, _ io.Reader, stdout, stderr io.Writer) int {
-	_, selected, ok := parseHarnessFlags(cmdDetect, args, stderr, false, false)
+	_, selected, ok := parseHarnessFlags(cmdDetect, args, stderr)
 	if !ok {
 		return ExitError
 	}
@@ -141,7 +131,7 @@ func runDetect(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 }
 
 func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	f, selected, ok := parseHarnessFlags(cmdInstall, args, stderr, true, true)
+	f, selected, ok := parseHarnessFlags(cmdInstall, args, stderr)
 	if !ok {
 		return ExitError
 	}
@@ -171,7 +161,7 @@ func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func runUninstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	f, selected, ok := parseHarnessFlags(cmdUninstall, args, stderr, true, false)
+	f, selected, ok := parseHarnessFlags(cmdUninstall, args, stderr)
 	if !ok {
 		return ExitError
 	}
@@ -352,7 +342,7 @@ func statusStyle(out *ui.Printer, s harness.Status) ui.Style {
 }
 
 func runDoctor(args []string, _ io.Reader, stdout, stderr io.Writer) int {
-	f, selected, ok := parseHarnessFlags(cmdDoctor, args, stderr, false, false)
+	f, selected, ok := parseHarnessFlags(cmdDoctor, args, stderr)
 	if !ok {
 		return ExitError
 	}

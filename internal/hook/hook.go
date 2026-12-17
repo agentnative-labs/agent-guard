@@ -125,10 +125,15 @@ func reportExitCode(_, stderr io.Writer, text string) int {
 	return ExitBlock
 }
 
-func parseAgentFlag(args []string) (string, error) {
+// NewFlagSet is the flag set of the hook command after its harness argument.
+func NewFlagSet(output io.Writer) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet(hookCommand, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	agent := fs.String(AgentFlag, "", "")
+	fs.SetOutput(output)
+	return fs, fs.String(AgentFlag, "", "")
+}
+
+func parseAgentFlag(args []string) (string, error) {
+	fs, agent := NewFlagSet(io.Discard)
 	if err := fs.Parse(args); err != nil {
 		return "", err
 	}
@@ -224,13 +229,18 @@ func failureText(detail string) string {
 	return FailurePrefix + ": " + detail
 }
 
-func supported() string {
+// Harnesses lists the harness names the hook command accepts, sorted.
+func Harnesses() []string {
 	names := make([]string, 0, len(adapters))
 	for name := range adapters {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	return strings.Join(names, ", ")
+	return names
+}
+
+func supported() string {
+	return strings.Join(Harnesses(), ", ")
 }
 
 func printf(w io.Writer, format string, a ...any) {

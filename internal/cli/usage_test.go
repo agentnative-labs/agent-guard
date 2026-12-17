@@ -33,6 +33,8 @@ commands:
   path [--dir]                                print the global policy file path (or its directory with --dir)
   edit                                        open the global policy in $VISUAL or $EDITOR, then validate it
   version                                     print the version (also --version)
+  help                                        print this help (also --help, -h)
+  completion SHELL                            print a shell completion script (zsh or bash)
   init [DIR]                                  write a starter .agent-guard.yaml at the project root (default .)
   trust [DIR]                                 review and approve the project's .agent-guard.yaml (default .)
   untrust [DIR]                               remove the approvals of the project's .agent-guard.yaml (default .)
@@ -106,7 +108,7 @@ func TestUsageEntryWithoutDescriptionHasOwnLine(t *testing.T) {
 func TestUsageListsEveryCommand(t *testing.T) {
 	listed := cli.UsageCommands()
 	for _, name := range cli.HandlerNames() {
-		if cli.IsVersionFlag(name) {
+		if cli.IsVersionFlag(name) || cli.IsHelpFlag(name) || cli.IsHiddenCommand(name) {
 			continue
 		}
 		if !slices.Contains(listed, name) {

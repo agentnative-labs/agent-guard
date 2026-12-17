@@ -53,7 +53,11 @@ agent-guard trust [DIR]                     approve the repository policy file i
 agent-guard untrust [DIR]
 agent-guard test [FILE]                     run policy test cases (command, agent, expected decision)
 agent-guard version                         print the version (also --version)
+agent-guard help                            print the usage text to stdout (also --help, -h)
+agent-guard completion SHELL                print a zsh or bash completion script
 ```
+
+Completion has one source, a Go table of commands, flags and value kinds (a test compares it with the real flag sets and the usage text). `completion SHELL` renders the zsh or bash script from it, so names and descriptions are baked in and quoted. The scripts get agent names from the hidden `__complete agents` callback, which resolves the policy without creating it, writes nothing, and prints nothing on stdout or stderr on any failure, because it runs on every Tab.
 
 `install` detects harnesses, shows what it will change, and asks unless `--yes` is given. It is idempotent, marks its own entries, and backs files up before changing them (it refuses to overwrite a pi extension file it did not write). `--print` prints the snippet instead of writing it, for setups where another tool owns the config file (for example dotfiles scripts that rewrite `~/.claude/settings.json` wholesale).
 

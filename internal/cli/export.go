@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"flag"
 	"io"
 	"os"
 	"strings"
@@ -25,9 +24,7 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		errorf(stderr, "export: unknown harness %q (supported: %s)\n", name, strings.Join(exportHarnesses, ", "))
 		return ExitError
 	}
-	fs := flag.NewFlagSet(cmdExport, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	cwd := fs.String("cwd", "", "working directory (default: the process directory)")
+	fs, cwd := newExportFlagSet(stderr)
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitError
 	}

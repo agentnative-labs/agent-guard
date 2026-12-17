@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -35,8 +34,7 @@ type testCase struct {
 }
 
 func runTest(args []string, _ io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(cmdTest, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newBareFlagSet(cmdTest, stderr)
 	if err := fs.Parse(args); err != nil {
 		return ExitError
 	}

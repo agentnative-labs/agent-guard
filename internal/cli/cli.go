@@ -39,6 +39,14 @@ const (
 	cmdVersion  = "version"
 	flagVersion = "--version"
 
+	cmdHelp       = "help"
+	flagHelp      = "--help"
+	flagHelpShort = "-h"
+
+	cmdCompletion = "completion"
+	// cmdComplete is hidden: it is not in the usage table and completion never offers it.
+	cmdComplete = "__complete"
+
 	cmdDetect    = "detect"
 	cmdInstall   = "install"
 	cmdUninstall = "uninstall"
@@ -61,6 +69,13 @@ var handlers = map[string]handler{
 	cmdExport:   runExport,
 	cmdVersion:  runVersion,
 	flagVersion: runVersion,
+
+	cmdHelp:       runHelp,
+	flagHelp:      runHelp,
+	flagHelpShort: runHelp,
+
+	cmdCompletion: runCompletion,
+	cmdComplete:   runComplete,
 
 	cmdDetect:    runDetect,
 	cmdInstall:   runInstall,

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"io"
 	"path/filepath"
 
@@ -11,9 +10,7 @@ import (
 const flagDir = "dir"
 
 func runPath(args []string, _ io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(cmdPath, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dir := fs.Bool(flagDir, false, "print the configuration directory instead of the policy file")
+	fs, dir := newPathFlagSet(stderr)
 	if err := fs.Parse(args); err != nil {
 		return ExitError
 	}

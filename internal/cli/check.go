@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,10 +17,7 @@ const (
 )
 
 func runCheck(args []string, _ io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(cmdCheck, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	agent := fs.String("agent", "", "agent name; empty uses the default role")
-	cwd := fs.String("cwd", "", "working directory (default: the process directory)")
+	fs, agent, cwd := newCheckFlagSet(stderr)
 	if err := fs.Parse(args); err != nil {
 		return ExitError
 	}
