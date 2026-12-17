@@ -23,9 +23,8 @@ archives:
     formats:
       - tar.gz
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    # A pattern that matches nothing replaces the default LICENSE and README globs.
     files:
-      - none*
+      - LICENSE
 
 checksum:
   name_template: checksums.txt

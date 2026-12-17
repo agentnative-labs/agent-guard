@@ -32,5 +32,5 @@ description = "cp to path"
 run = [
     { task = "test" },
     { task = "build" },
-    "cp ./bin/agent-guard /Users/semih/.local/bin"
+    'cp ./bin/agent-guard "$HOME/.local/bin"'
 ]

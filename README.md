@@ -380,3 +380,7 @@ cases:
 Each case may also set `cwd`. The command prints a summary such as `2 cases, 2 passed, 0 failed`, and exits 1 when any case fails.
 
 For the full design (decision rules, adapters, project layering, failure handling), see [DESIGN.md](DESIGN.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
