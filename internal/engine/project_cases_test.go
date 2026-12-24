@@ -19,7 +19,7 @@ const (
 	backendRepoFile = "version: 1\nroles:\n  readonly:\n    allow: [\"./dev\", \"make check\"]\n"
 	backendGlobal   = "version: 1\nagents:\n  explorer: readonly\n"
 	backendProjects = backendGlobal + "projects:\n  github.com/Acme/backend:\n    roles:\n      readonly:\n        allow: [\"./dev\", \"make check\"]\n"
-	portedAgent = "explorer"
+	portedAgent     = "explorer"
 )
 
 // Ported from readonly-guard.test.mjs PROJECT_ALLOWED and PROJECT_BLOCKED; the old project config allowed "./dev" and "make check".
