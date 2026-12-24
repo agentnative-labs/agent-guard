@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/semiherdogan/agent-guard/internal/engine"
-	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/engine"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
 )
 
 // Exit codes of the hook command; the harness contract gives them their meaning.

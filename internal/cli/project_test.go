@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/cli"
-	"github.com/semiherdogan/agent-guard/internal/policy"
-	"github.com/semiherdogan/agent-guard/internal/trust"
+	"github.com/agentnative-labs/agent-guard/internal/cli"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/trust"
 )
 
 const (

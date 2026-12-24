@@ -8,9 +8,9 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/semiherdogan/agent-guard/internal/fsread"
-	"github.com/semiherdogan/agent-guard/internal/project"
-	"github.com/semiherdogan/agent-guard/internal/trust"
+	"github.com/agentnative-labs/agent-guard/internal/fsread"
+	"github.com/agentnative-labs/agent-guard/internal/project"
+	"github.com/agentnative-labs/agent-guard/internal/trust"
 )
 
 const (

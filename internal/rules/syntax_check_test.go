@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/rules"
+	"github.com/agentnative-labs/agent-guard/internal/rules"
 )
 
 func TestCheckOnly(t *testing.T) {

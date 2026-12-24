@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/rules"
+	"github.com/agentnative-labs/agent-guard/internal/rules"
 )
 
 // Entry is an allow, deny or deny_always pattern, tokenized once at load time.

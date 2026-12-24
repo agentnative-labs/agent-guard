@@ -27,6 +27,10 @@ run = "goreleaser check"
 description = "Build all release targets into dist/ without publishing"
 run = "goreleaser release --snapshot --clean"
 
+[tasks.release]
+description = "Publish a GitHub release for the tag at HEAD (CI only, needs GITHUB_TOKEN)"
+run = "goreleaser release --clean"
+
 [tasks.cp]
 description = "cp to path"
 run = [

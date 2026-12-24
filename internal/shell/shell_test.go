@@ -7,7 +7,7 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/semiherdogan/agent-guard/internal/shell"
+	"github.com/agentnative-labs/agent-guard/internal/shell"
 )
 
 func names(a shell.Analysis) [][]string {

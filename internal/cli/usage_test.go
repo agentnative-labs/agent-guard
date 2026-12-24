@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/cli"
-	"github.com/semiherdogan/agent-guard/internal/ui"
+	"github.com/agentnative-labs/agent-guard/internal/cli"
+	"github.com/agentnative-labs/agent-guard/internal/ui"
 )
 
 const wantUsage = `usage: agent-guard COMMAND [ARGS]

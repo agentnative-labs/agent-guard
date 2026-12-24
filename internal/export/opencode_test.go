@@ -9,9 +9,9 @@ import (
 	"go.yaml.in/yaml/v3"
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/semiherdogan/agent-guard/internal/engine"
-	"github.com/semiherdogan/agent-guard/internal/export"
-	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/engine"
+	"github.com/agentnative-labs/agent-guard/internal/export"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
 )
 
 const (

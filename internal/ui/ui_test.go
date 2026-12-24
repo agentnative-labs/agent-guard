@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/ui"
+	"github.com/agentnative-labs/agent-guard/internal/ui"
 )
 
 var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")

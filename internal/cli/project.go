@@ -18,10 +18,10 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/term"
 
-	"github.com/semiherdogan/agent-guard/internal/policy"
-	"github.com/semiherdogan/agent-guard/internal/project"
-	"github.com/semiherdogan/agent-guard/internal/trust"
-	"github.com/semiherdogan/agent-guard/internal/ui"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/project"
+	"github.com/agentnative-labs/agent-guard/internal/trust"
+	"github.com/agentnative-labs/agent-guard/internal/ui"
 )
 
 const (

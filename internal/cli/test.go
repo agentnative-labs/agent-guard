@@ -10,8 +10,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/semiherdogan/agent-guard/internal/engine"
-	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/engine"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
 )
 
 const (

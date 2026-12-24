@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/semiherdogan/agent-guard/internal/project"
+	"github.com/agentnative-labs/agent-guard/internal/project"
 )
 
 const findTimeout = 5 * time.Second

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/cli"
+	"github.com/agentnative-labs/agent-guard/internal/cli"
 )
 
 const emDash = "\u2014"

@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
-	"github.com/semiherdogan/agent-guard/internal/hook"
+	"github.com/agentnative-labs/agent-guard/internal/hook"
 )
 
 const (

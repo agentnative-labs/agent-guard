@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/engine"
-	"github.com/semiherdogan/agent-guard/internal/ui"
+	"github.com/agentnative-labs/agent-guard/internal/engine"
+	"github.com/agentnative-labs/agent-guard/internal/ui"
 )
 
 // Exit codes: check uses OK for allowed and Failed for denied; test uses them for all passed and any failed; trust, install and uninstall use Failed when the user declines; doctor uses it when a check fails.

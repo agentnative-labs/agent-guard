@@ -3,7 +3,7 @@ package cli
 import (
 	"io"
 
-	"github.com/semiherdogan/agent-guard/internal/hook"
+	"github.com/agentnative-labs/agent-guard/internal/hook"
 )
 
 func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

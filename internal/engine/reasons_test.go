@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/shell"
+	"github.com/agentnative-labs/agent-guard/internal/shell"
 )
 
 func TestReasonAssignmentUnknownKindIsGeneric(t *testing.T) {

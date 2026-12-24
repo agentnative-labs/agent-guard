@@ -1,7 +1,7 @@
 // Package rules holds the named argument-aware checks for commands that are safe only in some forms.
 package rules
 
-import "github.com/semiherdogan/agent-guard/internal/shell"
+import "github.com/agentnative-labs/agent-guard/internal/shell"
 
 const (
 	PrintOnly          = "print-only"

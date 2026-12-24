@@ -1,0 +1,69 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version without the v prefix, e.g. 0.2.0 or 0.2.0-rc.1
+        required: true
+        type: string
+      ref:
+        description: Git ref to release. Its workflow files must match the default branch
+        required: true
+        type: string
+        default: main
+      notes:
+        description: "Release notes (Markdown, a single line in this form). Empty: generated from the commit log"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The tag stays local; GitHub creates it at this commit when the release is published
+      - name: Create local tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::version must look like 0.2.0 or 0.2.0-rc.1, got '$VERSION'"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION"; then
+            echo "::error::tag v$VERSION already exists"
+            exit 1
+          fi
+          git tag "v$VERSION"
+      # The test suite drives real bash and zsh and skips a shell that is missing
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - uses: jdx/mise-action@v5
+      - run: mise run test
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A commit can carry several tags; release the one created above
+          GORELEASER_CURRENT_TAG: v${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          if [[ -n "$NOTES" ]]; then
+            printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+            mise run release -- --release-notes "$RUNNER_TEMP/notes.md"
+          else
+            mise run release
+          fi

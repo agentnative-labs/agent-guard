@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/cli"
-	"github.com/semiherdogan/agent-guard/internal/harness"
-	"github.com/semiherdogan/agent-guard/internal/hook"
+	"github.com/agentnative-labs/agent-guard/internal/cli"
+	"github.com/agentnative-labs/agent-guard/internal/harness"
+	"github.com/agentnative-labs/agent-guard/internal/hook"
 )
 
 // bashEnv names a bash for the shell tests, for example a bash 5 on macOS where /bin/bash is 3.2.

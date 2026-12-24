@@ -3,7 +3,7 @@ package cli
 import (
 	"io"
 
-	"github.com/semiherdogan/agent-guard/internal/version"
+	"github.com/agentnative-labs/agent-guard/internal/version"
 )
 
 func runVersion(_ []string, _ io.Reader, stdout, _ io.Writer) int {

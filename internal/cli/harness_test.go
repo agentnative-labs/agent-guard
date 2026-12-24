@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/semiherdogan/agent-guard/internal/cli"
-	"github.com/semiherdogan/agent-guard/internal/harness"
+	"github.com/agentnative-labs/agent-guard/internal/cli"
+	"github.com/agentnative-labs/agent-guard/internal/harness"
 )
 
 const (

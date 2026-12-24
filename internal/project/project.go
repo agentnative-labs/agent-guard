@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/fsread"
+	"github.com/agentnative-labs/agent-guard/internal/fsread"
 )
 
 // maxGitFileSize bounds each git metadata file read on every hook call.

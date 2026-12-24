@@ -3,7 +3,7 @@ package export_test
 import (
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/export"
+	"github.com/agentnative-labs/agent-guard/internal/export"
 )
 
 const (

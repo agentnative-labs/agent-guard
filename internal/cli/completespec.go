@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/harness"
-	"github.com/semiherdogan/agent-guard/internal/hook"
+	"github.com/agentnative-labs/agent-guard/internal/harness"
+	"github.com/agentnative-labs/agent-guard/internal/hook"
 )
 
 // valueKind says what a flag or a positional argument takes, which decides how the shell completes it.

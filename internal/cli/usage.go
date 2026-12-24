@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/semiherdogan/agent-guard/internal/ui"
+	"github.com/agentnative-labs/agent-guard/internal/ui"
 )
 
 const (

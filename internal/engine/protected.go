@@ -8,8 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/semiherdogan/agent-guard/internal/policy"
-	"github.com/semiherdogan/agent-guard/internal/shell"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/shell"
 )
 
 const (

@@ -210,14 +210,6 @@ Project layers cannot set `rules` or `deny_always`. A `projects:` entry may not 
 - A smoke test that loads the pi extension with a fake `pi` object and a stub binary under node, when node can run TypeScript directly; otherwise it is skipped.
 - `agent-guard test` runs user-supplied case files against their own policy.
 
-## Migration from the current dotfiles setup
-
-1. Port the current guard rules and test cases into the built-in `readonly` role (done) and the case table.
-2. Claude Code: replace the four agent frontmatter hooks with the global hook. The dotfiles setup scripts rewrite `settings.json` wholesale, so dotfiles carries the snippet from `agent-guard install --print`.
-3. pi: `agent-guard install --harness pi` writes the extension; drop the shared bash rules from `permissions.json` and the git-guard extension.
-4. OpenCode: translate the output of `agent-guard export opencode` into its permission config.
-5. Move `backend/.claude/readonly-guard.json` into a `projects:` entry or a trusted `.agent-guard.yaml`.
-
 ## Open questions
 
 - Codex: verify the real `PreToolUse` payload shape (the command shape and agent identity are undocumented) and the effect of exit 2 on a real session.

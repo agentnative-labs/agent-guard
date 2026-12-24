@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/semiherdogan/agent-guard/internal/trust"
+	"github.com/agentnative-labs/agent-guard/internal/trust"
 )
 
 const (

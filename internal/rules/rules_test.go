@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/rules"
-	"github.com/semiherdogan/agent-guard/internal/shell"
+	"github.com/agentnative-labs/agent-guard/internal/rules"
+	"github.com/agentnative-labs/agent-guard/internal/shell"
 )
 
 // run parses line as a single command and applies the rule to its arguments.

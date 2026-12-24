@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/hook"
+	"github.com/agentnative-labs/agent-guard/internal/hook"
 )
 
 const emptyCommandMsg = "invalid hook payload: command was empty, the shim probably failed to extract it"

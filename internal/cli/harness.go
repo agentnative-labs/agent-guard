@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/harness"
-	"github.com/semiherdogan/agent-guard/internal/hook"
-	"github.com/semiherdogan/agent-guard/internal/policy"
-	"github.com/semiherdogan/agent-guard/internal/ui"
+	"github.com/agentnative-labs/agent-guard/internal/harness"
+	"github.com/agentnative-labs/agent-guard/internal/hook"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/ui"
 )
 
 const (

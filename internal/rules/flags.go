@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/semiherdogan/agent-guard/internal/shell"
+	"github.com/agentnative-labs/agent-guard/internal/shell"
 )
 
 // clusterHas matches a short flag inside an option cluster such as `-ni`.

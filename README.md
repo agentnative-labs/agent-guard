@@ -49,14 +49,24 @@ Codex CLI has two caveats. It lets the command run when a hook fails or times ou
 
 ## Install
 
-Build from source with [mise](https://mise.jdx.dev):
+Prebuilt archives for macOS and Linux (amd64 and arm64) are on the [releases page](https://github.com/agentnative-labs/agent-guard/releases). Each archive is named `agent-guard_<version>_<os>_<arch>.tar.gz` and contains the `agent-guard` binary and the `LICENSE` file; `checksums.txt` holds the SHA-256 sums. Extract the archive and put the binary in a directory on your `PATH`.
+
+The macOS binaries are not notarized. If macOS blocks the first run of a downloaded binary, remove the quarantine attribute:
+
+```
+xattr -d com.apple.quarantine agent-guard
+```
+
+Or build from source with [mise](https://mise.jdx.dev):
 
 ```
 mise install
 mise run build
 ```
 
-The binary is `bin/agent-guard`. The installed hooks store the binary's absolute path unless `agent-guard` on your `PATH` is the binary you are running, so put the binary somewhere stable first (for example a directory on your `PATH`) and run `agent-guard install` from there.
+The binary is `bin/agent-guard`.
+
+With either method, the installed hooks store the binary's absolute path unless `agent-guard` on your `PATH` is the binary you are running, so put the binary somewhere stable first (for example a directory on your `PATH`) and run `agent-guard install` from there.
 
 `mise run snapshot` builds archives for macOS and Linux (amd64 and arm64) into `dist/` without publishing anything.
 
@@ -364,6 +374,8 @@ mise run lint       # golangci-lint run
 mise run fmt        # golangci-lint fmt
 mise run snapshot   # build all release targets into dist/ without publishing
 ```
+
+Releases are published by running the `release` workflow from the Actions tab with a version such as `0.2.0`. It tags the built commit as `v0.2.0` and publishes the archives.
 
 The engine's case table is `internal/engine/testdata/readonly_cases.yaml` (command, agent, expected decision), run against `internal/engine/testdata/readonly_policy.yaml` by `internal/engine/cases_test.go`. `agent-guard test [FILE]` runs your own case file against your own policy; without a FILE it reads `policy-tests.yaml` next to the global policy file:
 

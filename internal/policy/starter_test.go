@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/semiherdogan/agent-guard/internal/policy"
+	"github.com/agentnative-labs/agent-guard/internal/policy"
 )
 
 const (

@@ -1,4 +1,4 @@
-module github.com/semiherdogan/agent-guard
+module github.com/agentnative-labs/agent-guard
 
 go 1.27.5
 
