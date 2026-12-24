@@ -36,6 +36,7 @@ release:
 changelog:
   use: git
   sort: asc
+  format: "{{ .Message }}"
   filters:
     exclude:
       - '^(docs|test|chore|ci|build)(\(.+\))?!?:'
