@@ -29,6 +29,26 @@ archives:
 checksum:
   name_template: checksums.txt
 
+homebrew_casks:
+  - name: agent-guard
+    binaries:
+      - agent-guard
+    repository:
+      owner: agentnative-labs
+      name: homebrew-tap
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    directory: Casks
+    homepage: "https://github.com/agentnative-labs/agent-guard"
+    description: "Role-based shell command guardrail for AI coding agents"
+    skip_upload: auto
+    hooks:
+      post:
+        # The binaries are not signed or notarized, so macOS would block them while quarantined
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/agent-guard"]
+          end
+
 release:
   prerelease: auto
   target_commitish: "{{ .FullCommit }}"

@@ -29,7 +29,7 @@ agent-guard is one policy, one decision engine, and thin adapters per harness. A
 - Shell parsing with `mvdan.cc/sh/v3/syntax` (full syntax tree: pipes, lists, subshells, command and process substitution, heredocs, `bash -c` and `sh -c` strings re-parsed).
 - Policy files in YAML.
 - Development toolchain managed with mise (`mise.toml` pins Go and dev tools; tasks for build, test, lint, fmt and release checks run through `mise run`).
-- Releases with goreleaser (macOS and Linux, amd64 and arm64). The config exists; there is no Homebrew tap.
+- Releases with goreleaser (macOS and Linux, amd64 and arm64). A release that is not a prerelease also publishes a Homebrew cask to agentnative-labs/homebrew-tap.
 - The pi adapter is a TypeScript extension, because pi's plugin system is TypeScript. It only calls the binary. It is embedded in the binary and written by `install`. There is no OpenCode shim.
 
 ## CLI

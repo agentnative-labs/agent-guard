@@ -30,6 +30,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Fail before anything is published; prereleases skip the Homebrew cask
+      - name: Check tap token
+        env:
+          VERSION: ${{ inputs.version }}
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [[ "$VERSION" != *-* && -z "$TAP_GITHUB_TOKEN" ]]; then
+            echo "::error::the TAP_GITHUB_TOKEN Actions secret is empty; it is required to publish the Homebrew cask"
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
@@ -57,6 +67,8 @@ jobs:
       - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The workflow token cannot push to another repository
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
           # A commit can carry several tags; release the one created above
           GORELEASER_CURRENT_TAG: v${{ inputs.version }}
           NOTES: ${{ inputs.notes }}

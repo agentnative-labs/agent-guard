@@ -49,9 +49,17 @@ Codex CLI has two caveats. It lets the command run when a hook fails or times ou
 
 ## Install
 
+On macOS, install with Homebrew:
+
+```
+brew install --cask agentnative-labs/tap/agent-guard
+```
+
+Needs Homebrew 6.0.13 or later (`brew update`). The cask removes the quarantine attribute itself. The cask is tested on macOS; on Linux take the archive.
+
 Prebuilt archives for macOS and Linux (amd64 and arm64) are on the [releases page](https://github.com/agentnative-labs/agent-guard/releases). Each archive is named `agent-guard_<version>_<os>_<arch>.tar.gz` and contains the `agent-guard` binary and the `LICENSE` file; `checksums.txt` holds the SHA-256 sums. Extract the archive and put the binary in a directory on your `PATH`.
 
-The macOS binaries are not notarized. If macOS blocks the first run of a downloaded binary, remove the quarantine attribute:
+The macOS binaries are not notarized. If macOS blocks the first run of a manually downloaded binary, remove the quarantine attribute:
 
 ```
 xattr -d com.apple.quarantine agent-guard
@@ -375,7 +383,7 @@ mise run fmt        # golangci-lint fmt
 mise run snapshot   # build all release targets into dist/ without publishing
 ```
 
-Releases are published by running the `release` workflow from the Actions tab with a version such as `0.2.0`. It tags the built commit as `v0.2.0` and publishes the archives.
+Releases are published by running the `release` workflow from the Actions tab with a version such as `0.2.0`. It tags the built commit as `v0.2.0` and publishes the archives. A release that is not a prerelease also writes `Casks/agent-guard.rb` to agentnative-labs/homebrew-tap, which needs the `TAP_GITHUB_TOKEN` Actions secret (a token with Contents write on the tap repository). GoReleaser publishes the GitHub release before it pushes the cask, so a token that is expired or lacks Contents write access leaves the release published and the tap unchanged, with the job failed. To recover, fix the secret and either release the next patch version, or delete the release and its tag on GitHub and run the workflow again with the same version.
 
 The engine's case table is `internal/engine/testdata/readonly_cases.yaml` (command, agent, expected decision), run against `internal/engine/testdata/readonly_policy.yaml` by `internal/engine/cases_test.go`. `agent-guard test [FILE]` runs your own case file against your own policy; without a FILE it reads `policy-tests.yaml` next to the global policy file:
 
