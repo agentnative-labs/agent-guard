@@ -55,7 +55,7 @@ On macOS, install with Homebrew:
 brew install --cask agentnative-labs/tap/agent-guard
 ```
 
-Needs Homebrew 6.0.13 or later (`brew update`). The cask removes the quarantine attribute itself. The cask is tested on macOS; on Linux take the archive.
+Needs Homebrew 7.0.11 or later (`brew update`). The cask removes the quarantine attribute itself. The cask is tested on macOS; on Linux take the archive.
 
 Prebuilt archives for macOS and Linux (amd64 and arm64) are on the [releases page](https://github.com/agentnative-labs/agent-guard/releases). Each archive is named `agent-guard_<version>_<os>_<arch>.tar.gz` and contains the `agent-guard` binary and the `LICENSE` file; `checksums.txt` holds the SHA-256 sums. Extract the archive and put the binary in a directory on your `PATH`.
 
@@ -79,6 +79,13 @@ With either method, the installed hooks store the binary's absolute path unless 
 `mise run snapshot` builds archives for macOS and Linux (amd64 and arm64) into `dist/` without publishing anything.
 
 ### Shell completion
+
+A Homebrew install sets completion up itself (see [Homebrew shell completion](https://docs.brew.sh/Shell-Completion)):
+
+- zsh needs only `compinit`, with Homebrew's `site-functions` directory on `fpath`; `eval "$(brew shellenv)"` before `compinit` arranges that.
+- bash needs the `bash-completion` package (`bash-completion@2` for Homebrew's bash 4 or newer) loaded from its `$(brew --prefix)/etc/profile.d/bash_completion.sh`, or a startup file that sources the files in `$(brew --prefix)/etc/bash_completion.d`.
+
+The lines below are for other installs.
 
 zsh, in `~/.zshrc` after `compinit`:
 

@@ -41,9 +41,15 @@ homebrew_casks:
     homepage: "https://github.com/agentnative-labs/agent-guard"
     description: "Role-based shell command guardrail for AI coding agents"
     skip_upload: auto
+    generate_completions_from_executable:
+      executable: agent-guard
+      args: [completion]
+      base_name: agent-guard
+      shells: [bash, zsh]
     hooks:
-      post:
-        # The binaries are not signed or notarized, so macOS would block them while quarantined
+      pre:
+        # The binaries are not signed or notarized, so macOS would block them while quarantined.
+        # Preflight because Homebrew runs the binary for completions before any postflight step.
         install_steps: |
           on_macos do
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/agent-guard"]
