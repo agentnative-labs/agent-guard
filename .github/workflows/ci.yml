@@ -14,8 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The self-hosted macOS runner is used only when it is online and idle
+  # Listing org runners needs RUNNER_STATUS_TOKEN (fine-grained PAT, organization permission "Self-hosted runners: read") because the workflow token cannot read them
+  # Pull requests from forks get no secrets, so this job picks GitHub-hosted for them; that is not a security boundary, runner group access is
+  pick-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      macos: ${{ steps.pick.outputs.macos }}
+    steps:
+      - id: pick
+        name: Pick macOS runner
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          macos='"macos-latest"'
+          if [ -n "$GH_TOKEN" ]; then
+            if names=$(timeout 20 gh api "orgs/$ORG/actions/runners" --paginate --jq '.runners[] | select(.status == "online" and .busy == false and ((["self-hosted","macOS","ARM64"] - [.labels[].name]) | length == 0)) | .name'); then
+              if [ -n "$names" ]; then
+                macos='["self-hosted","macOS","ARM64"]'
+              fi
+            else
+              echo "::warning::Runner status query failed, using the GitHub-hosted macOS runner"
+            fi
+          else
+            echo "No runner status token, using the GitHub-hosted macOS runner"
+          fi
+          echo "Chosen macOS runner: $macos"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
   test:
-    runs-on: ${{ matrix.os }}
+    needs: pick-runner
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.pick-runner.outputs.macos) || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -28,7 +59,10 @@ jobs:
       - name: Install zsh
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zsh
+      # On the self-hosted runner the mise directory is the developer's own; never upload or restore it
       - uses: jdx/mise-action@v5
+        with:
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: mise run build
       - run: mise run test
 
