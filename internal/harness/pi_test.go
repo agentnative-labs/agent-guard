@@ -317,7 +317,7 @@ func TestPiDoctor(t *testing.T) {
 }
 
 const (
-	nodeProbe = "const x: number = 1;\nconsole.log(x);\n"
+	nodeProbe = "const x: string = process.execPath;\nconsole.log(x);\n"
 	// nodeRunner loads the extension with a fake pi object and prints the handler result.
 	nodeRunner = `import extension from "./index.ts";
 let handler;
@@ -331,7 +331,8 @@ process.stdout.write(JSON.stringify(result === undefined ? "undefined" : result)
 	nodeStub = "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$STUB_DIR/args\"\ncat > \"$STUB_DIR/stdin\"\nprintf '\\nblocked by stub\\n' >&2\nexit \"$STUB_EXIT\"\n"
 )
 
-// nodeWithTypes returns node when it runs TypeScript directly, or skips.
+// nodeWithTypes returns the node executable itself when it runs TypeScript directly, or skips.
+// A version manager shim on PATH does not run under the test's minimal environment.
 func nodeWithTypes(t *testing.T) string {
 	t.Helper()
 	node, err := exec.LookPath("node")
@@ -342,10 +343,12 @@ func nodeWithTypes(t *testing.T) string {
 	if err := os.WriteFile(probe, []byte(nodeProbe), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(node, probe).Output(); err != nil || strings.TrimSpace(string(out)) != "1" {
+	out, err := exec.Command(node, probe).Output()
+	execPath := strings.TrimSpace(string(out))
+	if err != nil || !filepath.IsAbs(execPath) {
 		t.Skipf("node cannot run TypeScript: %v", err)
 	}
-	return node
+	return execPath
 }
 
 func TestPiExtensionWithNode(t *testing.T) {
