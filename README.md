@@ -6,6 +6,70 @@ It also keeps agent commands away from protected paths (by default `~/.ssh`, `~/
 
 It is a guardrail against accidental writes and careless reads, not a security sandbox. It does not stop a hostile process, and it does not cover file edit tools, network access or MCP tools. See [Limitations](#limitations).
 
+## Install
+
+On macOS, install with Homebrew:
+
+```
+brew install --cask agentnative-labs/tap/agent-guard
+```
+
+Needs Homebrew 7.0.11 or later (`brew update`). The cask removes the quarantine attribute itself. The cask is tested on macOS; on Linux take the archive.
+
+Prebuilt archives for macOS and Linux (amd64 and arm64) are on the [releases page](https://github.com/agentnative-labs/agent-guard/releases). Each archive is named `agent-guard_<version>_<os>_<arch>.tar.gz` and contains the `agent-guard` binary and the `LICENSE` file; `checksums.txt` holds the SHA-256 sums. Extract the archive and put the binary in a directory on your `PATH`.
+
+The macOS binaries are not notarized. If macOS blocks the first run of a manually downloaded binary, remove the quarantine attribute:
+
+```
+xattr -d com.apple.quarantine agent-guard
+```
+
+Or build from source with [mise](https://mise.jdx.dev):
+
+```
+mise install
+mise run build
+```
+
+The binary is `bin/agent-guard`.
+
+With either method, the installed hooks store the binary's absolute path unless `agent-guard` on your `PATH` is the binary you are running, so put the binary somewhere stable first (for example a directory on your `PATH`) and run `agent-guard install` from there.
+
+## Quick start
+
+1. See which harnesses agent-guard finds on this machine:
+
+   ```
+   agent-guard detect
+   ```
+
+2. Wire them up. `install` shows the plan, asks before writing, and backs up the files it changes:
+
+   ```
+   agent-guard install
+   ```
+
+3. Run `agent-guard edit` to edit `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured) in `$VISUAL` or `$EDITOR` and validate it afterwards; `agent-guard path` prints the location. GUI editors need a wait flag, for example `export EDITOR="code --wait"`. The hook and the other commands that load the file create it on first use with commented examples; `agent-guard check` never creates it and, when it is missing, prints `agent-guard: note: no global policy file exists at PATH; the built-in policy was used`. Map your agents to roles there. See [Policy](#policy).
+
+4. Check that every hook is wired and a sample decision works:
+
+   ```
+   agent-guard doctor
+   ```
+
+5. See why a command is allowed or denied:
+
+   ```
+   agent-guard check --agent explorer -- git log
+   ```
+
+More options:
+
+- `agent-guard install --print` prints the snippet instead of writing it. Use it when another tool owns the harness config, for example dotfiles scripts that rewrite `~/.claude/settings.json`.
+- `--harness claude,pi,codex` limits `install`, `uninstall` and `doctor` to some harnesses. A harness named this way is processed even when `detect` does not find it (its path comes from `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` or the default), and `install` says so in the plan.
+- `agent-guard install --harness codex --agent NAME` sets the role identity for Codex, which does not tell agent-guard which agent is running. The name is written into the global Codex hooks file, so every Codex session on the machine uses that one role until you run `install` again with another `--agent`.
+- `agent-guard uninstall` removes the hooks. It keeps your policy file.
+
 ## How it works
 
 1. The harness calls `agent-guard hook ...` before each shell command and passes the command, the working directory and, when the harness has one, the agent name.
@@ -47,38 +111,7 @@ The variable is a fallback, and its source is not under agent-guard's control. T
 
 Codex CLI has two caveats. It lets the command run when a hook fails or times out, so agent-guard cannot fail closed there. And it only runs a hook after you trust it with `/hooks` inside Codex.
 
-## Install
-
-On macOS, install with Homebrew:
-
-```
-brew install --cask agentnative-labs/tap/agent-guard
-```
-
-Needs Homebrew 7.0.11 or later (`brew update`). The cask removes the quarantine attribute itself. The cask is tested on macOS; on Linux take the archive.
-
-Prebuilt archives for macOS and Linux (amd64 and arm64) are on the [releases page](https://github.com/agentnative-labs/agent-guard/releases). Each archive is named `agent-guard_<version>_<os>_<arch>.tar.gz` and contains the `agent-guard` binary and the `LICENSE` file; `checksums.txt` holds the SHA-256 sums. Extract the archive and put the binary in a directory on your `PATH`.
-
-The macOS binaries are not notarized. If macOS blocks the first run of a manually downloaded binary, remove the quarantine attribute:
-
-```
-xattr -d com.apple.quarantine agent-guard
-```
-
-Or build from source with [mise](https://mise.jdx.dev):
-
-```
-mise install
-mise run build
-```
-
-The binary is `bin/agent-guard`.
-
-With either method, the installed hooks store the binary's absolute path unless `agent-guard` on your `PATH` is the binary you are running, so put the binary somewhere stable first (for example a directory on your `PATH`) and run `agent-guard install` from there.
-
-`mise run snapshot` builds archives for macOS and Linux (amd64 and arm64) into `dist/` without publishing anything.
-
-### Shell completion
+## Shell completion
 
 A Homebrew install sets completion up itself (see [Homebrew shell completion](https://docs.brew.sh/Shell-Completion)):
 
@@ -102,41 +135,6 @@ eval "$(agent-guard completion bash)"
 bash uses `eval` because macOS `/bin/bash` 3.2 reads nothing from `source <(...)`; the bash-completion package is not needed.
 
 It completes commands, flags, harness names, shell names, and agent names read from your policy (for `--agent`).
-
-## Quick start
-
-1. See which harnesses agent-guard finds on this machine:
-
-   ```
-   agent-guard detect
-   ```
-
-2. Wire them up. `install` shows the plan, asks before writing, and backs up the files it changes:
-
-   ```
-   agent-guard install
-   ```
-
-3. Run `agent-guard edit` to edit `~/.config/agent-guard/policy.yaml` (`XDG_CONFIG_HOME` is honoured) in `$VISUAL` or `$EDITOR` and validate it afterwards; `agent-guard path` prints the location. GUI editors need a wait flag, for example `export EDITOR="code --wait"`. The hook and the other commands that load the file create it on first use with commented examples; `agent-guard check` never creates it and, when it is missing, prints `agent-guard: note: no global policy file exists at PATH; the built-in policy was used`. Map your agents to roles there. See [Policy](#policy).
-
-4. Check that every hook is wired and a sample decision works:
-
-   ```
-   agent-guard doctor
-   ```
-
-5. See why a command is allowed or denied:
-
-   ```
-   agent-guard check --agent explorer -- git log
-   ```
-
-More options:
-
-- `agent-guard install --print` prints the snippet instead of writing it. Use it when another tool owns the harness config, for example dotfiles scripts that rewrite `~/.claude/settings.json`.
-- `--harness claude,pi,codex` limits `install`, `uninstall` and `doctor` to some harnesses. A harness named this way is processed even when `detect` does not find it (its path comes from `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` or the default), and `install` says so in the plan.
-- `agent-guard install --harness codex --agent NAME` sets the role identity for Codex, which does not tell agent-guard which agent is running. The name is written into the global Codex hooks file, so every Codex session on the machine uses that one role until you run `install` again with another `--agent`.
-- `agent-guard uninstall` removes the hooks. It keeps your policy file.
 
 ## Policy
 
